@@ -12,8 +12,17 @@ import re
 _ITEM_RE = re.compile(r'^item_([\d.]+)\.md$')
 
 
+INDEX = "index"     # the tree's root, index.md: its "## N." sections become the level-1 nodes
+
+
 def _item_path(plan_dir: str, node_id: str) -> str:
+    if node_id == INDEX:
+        return os.path.join(plan_dir, "index.md")
     return os.path.join(plan_dir, f"item_{node_id}.md")
+
+
+def has_index(plan_dir: str) -> bool:
+    return os.path.isfile(os.path.join(plan_dir, "index.md"))
 
 
 def collect_node_ids(plan_dir: str) -> set:

@@ -140,7 +140,7 @@ button#save-btn:not(:disabled) { background: var(--accent); color: var(--on-acce
 }
 .filter-btn.active { background: var(--accent); color: var(--on-accent, #fff); border-color: var(--accent); }
 
-main { padding: 1rem; max-width: 1400px; margin: 0 auto; }
+main { padding: 1rem; }
 
 .empty-state { padding: 2rem; text-align: center; color: var(--text-muted); }
 
@@ -800,3 +800,38 @@ tr.active-row { background: color-mix(in srgb, var(--accent) 4%, transparent); }
 .np-folder { background: none; border: none; color: var(--text); cursor: pointer; padding: 0.2rem 0; text-align: left; }
 .np-folder:hover { color: var(--accent); }
 .np-mark { font-size: 0.75rem; color: var(--accent); }
+
+/* questions of the plan (--question) and the contract of the specs */
+.q-row { border-left: 3px solid var(--accent, #c80); padding: 4px 8px; margin: 6px 0; }
+.q-row.q-answered { border-left-color: var(--ok, #4a4); opacity: 0.85; }
+.q-node { font-family: monospace; opacity: 0.7; margin-right: 4px; }
+.q-proposals { margin: 4px 0; }
+.q-proposal { font-size: 0.85em; margin: 0 4px 4px 0; }
+.q-proposal.q-chosen { background: var(--accent, #c80); color: var(--bg, #fff); font-weight: 600; }
+.q-answer-row { display: flex; gap: 6px; }
+.q-answer-row .q-answer { flex: 1; }
+.spec-contract-text { width: 100%; box-sizing: border-box; font-family: monospace; }
+
+/* the Build tab */
+.build-table { width: 100%; border-collapse: collapse; }
+.build-table th, .build-table td { text-align: left; vertical-align: top; padding: 4px 8px; border-bottom: 1px solid var(--border, #ddd); }
+.build-table tr.build-passed td:last-child { color: var(--ok, #2a2); font-weight: 600; }
+.build-table tr.build-failed td:last-child, .build-table tr.build-error td:last-child { color: var(--danger, #c33); font-weight: 600; }
+.build-files { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.build-file { font-family: monospace; }
+
+/* Keep view: the history of a job's commands, a big text field */
+.keep-history {
+  width: 100%;
+  min-height: 40vh;
+  box-sizing: border-box;
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+  font-size: 0.82rem;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.6rem;
+  resize: vertical;
+  white-space: pre;
+}

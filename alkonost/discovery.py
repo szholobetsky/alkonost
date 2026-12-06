@@ -74,7 +74,9 @@ def _count_plans(project_root: str) -> int:
 
 
 def discover_projects(root: str, max_depth: int = 6) -> dict:
-    """{id: {"root": abs_path, "name": basename, "plan_count": n}}."""
+    """{id: {"root": abs_path, "name": basename, "rel": path from the scan root, "plan_count": n}}.
+    `rel` tells same-named projects apart in the selector (work_229 is in several experiments):
+    "." for the scan root itself, else its folders joined by "/"."""
     root = os.path.abspath(root)
     found = []
     _walk(root, 0, max_depth, found)
@@ -85,6 +87,7 @@ def discover_projects(root: str, max_depth: int = 6) -> dict:
         result[pid] = {
             "root": proj_root,
             "name": os.path.basename(proj_root),
+            "rel": os.path.relpath(proj_root, root).replace(os.sep, "/"),
             "plan_count": _count_plans(proj_root),
         }
     return result

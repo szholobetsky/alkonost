@@ -198,7 +198,9 @@ def search(gdir: str, query: str, top: int = 15, timeout: int = 120) -> list:
 # /flow glossary commands the Glossary tab can launch besides index: the exports for a
 # machine without alkonost or for git (html, contents), the relink pass, and the queries.
 # "filter" is the bare form: /flow glossary <tokens>.
-RUN_COMMANDS = ("relink", "html", "contents", "find", "extract", "show", "filter")
+# "vectors" is simargl's index of the articles in <glossary>/.simargl (--full rebuilds it) — what
+# Magura's --expand reads to find the terms nearest to a task.
+RUN_COMMANDS = ("relink", "html", "contents", "vectors", "find", "extract", "show", "filter")
 _NEEDS_ARGS = ("find", "extract", "show", "filter")
 
 
@@ -214,6 +216,8 @@ def run_command(body: dict) -> tuple:
         raise GlossaryError("--project is the glossary chosen above")
     if cmd == "relink" and body.get("synonyms"):
         args = (args + " --synonyms").strip()
+    if cmd == "vectors" and body.get("full"):
+        args = (args + " --full").strip()
     if cmd in _NEEDS_ARGS and not args:
         raise GlossaryError(f"{cmd} needs a text")
     return ("" if cmd == "filter" else cmd), args
@@ -223,9 +227,17 @@ def index_extra(body: dict) -> str:
     """The `/flow glossary index` flags from the launch form (only known flags; free text last)."""
     parts = []
     for key, flag in (("terms_only", "--terms-only"), ("crosslink", "--crosslink"), ("all", "--all"),
-                      ("prune", "--prune"), ("jev", "--jev")):
+                      ("prune", "--prune"), ("redefine", "--redefine"), ("refact", "--refact"),
+                      ("tabular", "--tabular"), ("jev", "--jev")):
         if body.get(key):
             parts.append(flag)
+    # numbers: chunk and overlap in tokens; jev_min_seen = how often a term comes up before jev is asked
+    for key, flag, low in (("chunk", "--chunk", 1), ("overlap", "--overlap", 0), ("jev_min_seen", "--jev-min-seen", 1)):
+        v = str(body.get(key) if body.get(key) is not None else "").strip()
+        if v:
+            if not v.isdigit() or int(v) < low:
+                raise GlossaryError(f"{flag} takes a whole number ≥ {low}, got {v!r}")
+            parts.append(f"{flag} {int(v)}")
     for key, flag in (("jev_model", "--jev-model"), ("jev_host", "--jev-host")):
         v = str(body.get(key) or "").strip()
         if v:

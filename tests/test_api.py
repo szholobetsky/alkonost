@@ -266,3 +266,18 @@ def test_theme_css_served_as_static(client):
     resp = client.get("/ui/themes/ocean.css")
     assert resp.status_code == 200
     assert b"--accent" in resp.data
+
+
+def test_index_md_is_read_and_edited_like_a_node(client):
+    pid = _project_id(client, "proj_a")
+    root = next(p["root"] for p in client.get("/api/projects").get_json() if p["id"] == pid)
+    plan_dir = os.path.join(root, ".1bcoder", "planMD", "plan1")
+    assert client.get(f"/api/item?project={pid}&plan=plan1&item_id=index").status_code == 404   # none yet
+    with open(os.path.join(plan_dir, "index.md"), "w", encoding="utf-8") as f:
+        f.write("# the task\n\n## 1. Wrong title\n")
+    got = client.get(f"/api/item?project={pid}&plan=plan1&item_id=index").get_json()
+    assert got["raw"].startswith("# the task") and got["children"] == ["1"] and got["is_leaf"] is False
+    r = client.post(f"/api/item?project={pid}&plan=plan1&item_id=index", json={"raw": "# the task\n\n## 1. Add Stock\n"})
+    assert r.get_json() == {"ok": True}
+    assert "## 1. Add Stock" in open(os.path.join(plan_dir, "index.md"), encoding="utf-8").read()
+    assert client.get(f"/api/item?project={pid}&plan=plan1&item_id=../x").status_code == 404

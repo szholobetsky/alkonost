@@ -49,3 +49,23 @@ def test_discover_projects_skips_temp_and_appdata(tmp_path):
         (tmp_path / rel).mkdir(parents=True)
     roots = {p["name"] for p in discovery.discover_projects(str(tmp_path), max_depth=6).values()}
     assert roots == {"real"}
+
+
+def test_a_project_carries_its_path_from_the_scan_root(tmp_path):
+    for rel in (".", "exp1/work", "exp2/work"):
+        os.makedirs(os.path.join(str(tmp_path), rel, ".1bcoder"), exist_ok=True)
+    got = sorted(p["rel"] for p in discovery.discover_projects(str(tmp_path), max_depth=6).values())
+    assert got == [".", "exp1/work", "exp2/work"]          # two "work" projects told apart
+
+
+def test_api_lists_the_scan_root_first_then_by_path(tmp_path, monkeypatch):
+    from alkonost import config as config_mod
+    from alkonost.flask_api import create_app
+    monkeypatch.setattr(config_mod, "_config_dir", lambda: str(tmp_path / ".alkonost"))
+    root = tmp_path / "start"
+    for rel in ("zeta", ".", "Alpha/work"):
+        os.makedirs(os.path.join(str(root), rel, ".1bcoder"), exist_ok=True)
+    app = create_app(root=str(root), max_depth=6)
+    app.testing = True
+    rels = [p["rel"] for p in app.test_client().get("/api/projects").get_json()]
+    assert rels == [".", "Alpha/work", "zeta"]

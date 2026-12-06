@@ -99,6 +99,16 @@ def test_index_extra_flags():
         G.index_extra({"jev_model": "tev1 4b"})
 
 
+def test_index_extra_numbers_and_rewrite_flags():
+    assert G.index_extra({"redefine": True, "refact": True, "tabular": True, "chunk": "3000",
+                          "overlap": 0, "jev": True, "jev_min_seen": "2"}) == \
+        "--redefine --refact --tabular --jev --chunk 3000 --overlap 0 --jev-min-seen 2"
+    assert G.index_extra({"chunk": "", "overlap": None, "jev_min_seen": ""}) == ""
+    for bad in ({"chunk": "0"}, {"chunk": "3000; /run x"}, {"jev_min_seen": "0"}, {"overlap": "-5"}):
+        with pytest.raises(G.GlossaryError):
+            G.index_extra(bad)
+
+
 def test_search_keeps_articles_only(tmp_path, monkeypatch):
     gdir = _glossary(str(tmp_path))
     os.makedirs(os.path.join(gdir, ".simargl", G.RAG_PROJECT))
@@ -197,6 +207,9 @@ def test_glossary_index_template(tmp_path):
 def test_run_command_checks_what_it_launches():
     assert G.run_command({"cmd": "relink", "synonyms": True}) == ("relink", "--synonyms")
     assert G.run_command({"cmd": "html"}) == ("html", "")
+    assert G.run_command({"cmd": "vectors"}) == ("vectors", "")
+    assert G.run_command({"cmd": "vectors", "full": True}) == ("vectors", "--full")
+    assert G.run_command({"cmd": "html", "full": True}) == ("html", "")      # --full is vectors' only
     assert G.run_command({"cmd": "find", "args": " amortization "}) == ("find", "amortization")
     assert G.run_command({"cmd": "filter", "args": "\\rule -deprecated"}) == ("", "\\rule -deprecated")
     for bad in ({"cmd": "index"}, {"cmd": "find"}, {"cmd": "show", "args": "a\n/run x"},

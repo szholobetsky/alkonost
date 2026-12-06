@@ -1,16 +1,18 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "alkonost"
 version = "0.1.2"
-description = "Standalone task-board viewer/editor for tasks.md/planMD/spec artifacts produced by 1bcoder's deepagent_md/deepagent_spec/deepagent_task flows. No LLM calls."
+description = "Browser cockpit for 1bcoder's flows: the deepagent_* pipeline (plan tree, specs, task board, build), the glossary, long runs (keep) and documents (khors). Launches 1bcoder; makes no LLM call of its own."
 requires-python = ">=3.10"
+license = "MIT"
 readme = {file = "README.md", content-type = "text/markdown"}
 dependencies = [
     "flask>=3.0",
     "waitress>=2.1",
+    "khors>=0.1.0",      # the md editor drawer (side panel ✎); publish khors before such an alkonost
     # Only for reading/writing radogast's own .radogast/task.yaml (a real,
     # simple YAML file radogast itself writes via yaml.dump) so the
     # Radogast page can edit key_terms/out_of_scope as a genuine round

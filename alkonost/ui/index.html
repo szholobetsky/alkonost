@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" id="theme-link" href="themes/ocean.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css">
+<link rel="stylesheet" href="/khors/static/khors.css">
 </head>
 <body>
 <div class="app">
@@ -32,17 +33,26 @@
       <button class="nav-item" data-view="spec">
         <span class="ni-icon">📐</span><span class="ni-label" data-i18n="nav_spec">Spec</span>
       </button>
+      <button class="nav-item" data-view="build">
+        <span class="ni-icon">🔨</span><span class="ni-label" data-i18n="nav_build">Build</span>
+      </button>
       <button class="nav-item active" data-view="tasks">
         <span class="ni-icon">✅</span><span class="ni-label" data-i18n="nav_tasks">Tasks</span>
       </button>
       <button class="nav-item" data-view="glossary">
         <span class="ni-icon">📖</span><span class="ni-label" data-i18n="nav_glossary">Glossary</span>
       </button>
+      <button class="nav-item" data-view="keep">
+        <span class="ni-icon">⏳</span><span class="ni-label" data-i18n="nav_keep">Keep</span>
+      </button>
       <button class="nav-item" data-view="settings">
         <span class="ni-icon">⚙️</span><span class="ni-label" data-i18n="nav_settings">Settings</span>
       </button>
       <button class="nav-item" data-view="files">
         <span class="ni-icon">🗂️</span><span class="ni-label" data-i18n="tab_files">Files</span>
+      </button>
+      <button class="nav-item" data-view="export">
+        <span class="ni-icon">📦</span><span class="ni-label" data-i18n="nav_export">Export</span>
       </button>
     </nav>
   </aside>
@@ -168,6 +178,8 @@
           <input type="number" id="plan-maxdepth-input" value="3" min="1" max="8">
         </label>
       </div>
+      <label><input type="checkbox" id="plan-index-stop-checkbox"> <span data-i18n="idx_stop_checkbox">Stop after index.md to check it (--index-stop): fix it on the Plan tab, then ▶️ Resume grows the tree from it</span></label>
+      <label><input type="checkbox" id="plan-question-checkbox"> <span data-i18n="q_checkbox">Questions for the customer (--question): each item ends with QUESTIONS:, answered on the Plan tab</span></label>
       <label><span data-i18n="extra_flags">Extra flags</span> <span class="hint" data-i18n-html="extra_flags_hint">(anything not covered above — passed through as-is, e.g. <code>--web 3 --profile phones</code>)</span>
         <input type="text" id="plan-extra-input" placeholder="--web 3">
       </label>
@@ -214,6 +226,18 @@
     </div>
     <p class="hint" id="plan-continue-hint"></p>
     <div id="plan-tree-container" class="plan-tree"></div>
+  </section>
+
+  <section id="plan-questions-section" class="hidden">
+    <div class="section-header">
+      <h2 data-i18n="q_title">Questions for the customer</h2>
+      <div class="plan-continue-row">
+        <button id="plan-propose-btn" type="button" data-i18n="q_propose_btn" data-i18n-title="q_propose_title">💡 Propose answers</button>
+        <button id="plan-questions-reload-btn" type="button" data-i18n="refresh">Refresh</button>
+      </div>
+    </div>
+    <p class="hint" data-i18n-html="q_hint">The <code>QUESTIONS:</code> of the plan's items (a plan made with <code>--question</code>). A click on a proposed answer saves it (the chosen one is lit); your own words: the field, then Save or Enter. An answer is written as <code>ANSWER:</code> right under its question, in the plan file itself; the specs of that item read it, and the contract of the specs reads every answer.</p>
+    <div id="plan-questions-container"></div>
   </section>
 </main>
 
@@ -327,8 +351,24 @@
         <label><input type="checkbox" id="spec-predictable-checkbox"> <span data-i18n="sp_predictable">Predictable (temperature=0.3/num_predict=2000 if unset)</span></label>
       </div>
       <label><span data-i18n="extra_flags">Extra flags</span> <input type="text" id="spec-extra-input"></label>
-      <button id="spec-generate-btn" data-i18n="sp_generate_btn">Generate specs</button>
+      <label class="plan-task-label"><span data-i18n="sc_instruction">Instruction for the contract of the specs</span>
+        <textarea id="spec-instruction-input" rows="4" data-i18n-ph="sc_instruction_ph"></textarea>
+      </label>
+      <label><span data-i18n="sc_project">Project folder</span> <input type="text" id="spec-project-input" data-i18n-ph="sc_project_ph"></label>
+      <div class="plan-form-row">
+        <button id="spec-contract-btn" type="button" data-i18n="sc_write_btn">📜 Write the contract of the specs</button>
+        <button id="spec-generate-btn" data-i18n="sp_generate_btn">Generate specs</button>
+      </div>
     </div>
+  </section>
+
+  <section id="spec-contract-section">
+    <div class="section-header">
+      <h2 data-i18n="sc_title">The contract of the specs</h2>
+      <button id="spec-contract-save-btn" type="button" data-i18n="save">Save</button>
+    </div>
+    <p class="hint" data-i18n-html="sc_hint"><code>.1bcoder/agreement/&lt;plan&gt;/contract_spec.md</code> — written in one call before the first spec (technologies, libraries, layout, data, tests and acceptance, principles, naming, errors, configuration, review, out of scope) from the plan's contract, tree, answers and facts, your instruction and the project folder. Every spec reads it. Edit it here before generating the specs.</p>
+    <textarea id="spec-contract-text" rows="14" class="spec-contract-text"></textarea>
   </section>
 
   <section id="spec-task-section">
@@ -345,6 +385,47 @@
   <section id="spec-list-section">
     <div class="section-header"><h2 data-i18n="sp_list_t">Specs for this plan</h2></div>
     <div id="spec-list-container" class="plan-tree"></div>
+  </section>
+</main>
+
+<main id="build-view" class="view-panel hidden">
+  <section id="build-run-section">
+    <div class="section-header">
+      <h2 data-i18n="bd_title">Idea cards, code and tests</h2>
+      <button type="button" id="build-flow-help-btn" class="help-btn" data-i18n="help_btn">❓ Help</button>
+    </div>
+    <p class="hint" data-i18n-html="bd_hint">Over the plan selected in the top bar, after its specs: <code>deepagent_pseudo</code> writes the idea cards (each spec adds its <code>## spec &lt;id&gt;</code> section to its files, in <code>.1bcoder/pseudo/&lt;plan&gt;/</code>), then <code>deepagent_build</code> writes the code of each spec from its cards, then its tests, runs them and, with Fix, sends the failures back (<code>.1bcoder/build/&lt;plan&gt;/</code>).</p>
+    <div class="plan-form">
+      <label><span data-i18n="extra_flags">Extra flags</span> <input type="text" id="build-extra-input" placeholder="--spec 1.1.1 --max 3 --redo"></label>
+      <label><input type="checkbox" id="build-paranoid-checkbox" checked> <span data-i18n="bd_paranoid">Paranoid: back up every file before it is overwritten (&lt;file&gt;.bkup, as /bkup)</span></label>
+      <button id="build-pseudo-btn" type="button" data-i18n="bd_pseudo_btn">🧩 Write the idea cards</button>
+      <div class="plan-form-row">
+        <label><span data-i18n="bd_test_cmd">Test command</span> <input type="text" id="build-test-cmd-input" value="python -m pytest -q -p no:cacheprovider"></label>
+        <label><span data-i18n="bd_fix">Fix rounds</span> <input type="number" id="build-fix-input" value="2" min="0" max="5"></label>
+      </div>
+      <button id="build-code-btn" type="button" data-i18n="bd_code_btn">🔨 Write the code and tests</button>
+    </div>
+  </section>
+
+  <section id="build-log-section" class="hidden">
+    <div class="section-header"><h2><span data-i18n="log">Log</span> <span id="build-log-status" class="log-status"></span></h2><button type="button" id="build-stop-btn" class="stop-btn" disabled data-i18n="stop" data-i18n-title="stop_title">🛑 Stop</button></div>
+    <pre id="build-log" class="plan-log"></pre>
+  </section>
+
+  <section id="build-status-section">
+    <div class="section-header">
+      <h2 data-i18n="bd_specs_t">By spec</h2>
+      <button id="build-refresh-btn" type="button" data-i18n="refresh">Refresh</button>
+    </div>
+    <div id="build-status-container"></div>
+  </section>
+
+  <section id="build-files-section">
+    <div class="section-header"><h2 data-i18n="bd_files_t">Files</h2></div>
+    <div class="build-files">
+      <div><h3 data-i18n="bd_cards">Idea cards</h3><div id="build-cards-list" class="plan-tree"></div></div>
+      <div><h3 data-i18n="bd_code">Code and tests</h3><div id="build-code-list" class="plan-tree"></div></div>
+    </div>
   </section>
 </main>
 
@@ -400,8 +481,16 @@
         <label data-i18n-title="gl_jev_title"><input type="checkbox" id="glossary-jev-checkbox"> <span data-i18n="gl_jev">Check with jev (KIND, facts)</span></label>
         <label><span data-i18n="gl_jev_model">jev model</span> <input type="text" id="glossary-jev-model-input" placeholder="tev1:4b"></label>
         <label><span data-i18n="gl_jev_host">jev host</span> <input type="text" id="glossary-jev-host-input" placeholder="localhost:11434"></label>
+        <label data-i18n-title="gl_jev_min_seen_title"><span data-i18n="gl_jev_min_seen">ask jev after</span> <input type="number" id="glossary-jev-min-seen-input" min="1" step="1" placeholder="2" style="width:4.5em"></label>
       </div>
-      <label><span data-i18n="extra_flags">Extra flags</span> <input type="text" id="glossary-extra-input" placeholder="--chunk 800"></label>
+      <div class="plan-form-row">
+        <label data-i18n-title="gl_chunk_title"><span data-i18n="gl_chunk">chunk, tokens</span> <input type="number" id="glossary-chunk-input" min="1" step="100" placeholder="1000" style="width:6em"></label>
+        <label data-i18n-title="gl_overlap_title"><span data-i18n="gl_overlap">overlap</span> <input type="number" id="glossary-overlap-input" min="0" step="10" placeholder="50" style="width:5em"></label>
+        <label data-i18n-title="gl_redefine_title"><input type="checkbox" id="glossary-redefine-checkbox"> <span data-i18n="gl_redefine">Rewrite definitions</span></label>
+        <label data-i18n-title="gl_refact_title"><input type="checkbox" id="glossary-refact-checkbox"> <span data-i18n="gl_refact">Rewrite facts</span></label>
+        <label data-i18n-title="gl_tabular_title"><input type="checkbox" id="glossary-tabular-checkbox"> <span data-i18n="gl_tabular">Tables too (csv, json, yaml)</span></label>
+      </div>
+      <label><span data-i18n="extra_flags">Extra flags</span> <input type="text" id="glossary-extra-input" placeholder="--unique"></label>
       <button id="glossary-build-btn" data-i18n="gl_build_btn">📖 Build / continue</button>
     </div>
   </section>
@@ -459,6 +548,8 @@
       <label data-i18n-title="gl_synonyms_title"><input type="checkbox" id="glossary-synonyms-checkbox"> <span data-i18n="gl_synonyms">with synonyms</span></label>
       <button type="button" id="glossary-html-btn" data-i18n="gl_html_btn" data-i18n-title="gl_html_title">🌐 Export HTML</button>
       <button type="button" id="glossary-contents-btn" data-i18n="gl_contents_btn" data-i18n-title="gl_contents_title">📑 Export contents (.md)</button>
+      <button type="button" id="glossary-vectors-btn" data-i18n="gl_vectors_btn" data-i18n-title="gl_vectors_title">🧭 Vectors for Magura</button>
+      <label data-i18n-title="gl_vectors_full_title"><input type="checkbox" id="glossary-vectors-full-checkbox"> <span data-i18n="gl_vectors_full">from scratch</span></label>
     </div>
     <div class="plan-form-row">
       <select id="glossary-cmd-select">
@@ -487,6 +578,85 @@
   </section>
 </main>
 
+<!-- KEEP: 1bcoder's /flow keep behind buttons (keep.py); nothing runs by itself -->
+<main id="keep-view" class="view-panel hidden">
+  <section id="keep-job-section">
+    <div class="section-header">
+      <h2 data-i18n="kp_t">Keep a long run</h2>
+      <button type="button" id="keep-flow-help-btn" class="help-btn" data-i18n="help_btn" data-i18n-title="kp_help_title">❓ Help</button>
+    </div>
+    <p class="hint" data-i18n-html="kp_hint">Every button runs one 1bcoder command (<code>/flow keep …</code>, <code>/tail</code>, the agent <code>keep_process</code>) with the model from Settings; nothing runs by itself. <b>Status</b> and <b>Drain</b> are what Python measures — no model; <b>Ask</b> adds the model's reading.</p>
+    <div class="plan-form">
+      <div class="plan-form-row">
+        <label><span data-i18n="kp_job">Job</span>
+          <input type="text" id="keep-name-input" list="keep-name-list" placeholder="my_run">
+          <datalist id="keep-name-list"></datalist>
+        </label>
+        <button type="button" id="keep-jobs-reload-btn" data-i18n="refresh">Refresh</button>
+        <span id="keep-job-info" class="hint"></span>
+      </div>
+      <div class="plan-form-row">
+        <button type="button" id="keep-list-btn" data-i18n="kp_list_btn">📋 List</button>
+        <button type="button" id="keep-status-btn" data-i18n="kp_status_btn" data-i18n-title="kp_status_title">📊 Status</button>
+        <button type="button" id="keep-drain-btn" data-i18n="kp_drain_btn" data-i18n-title="kp_drain_title">🧩 Drain</button>
+        <label data-i18n-title="kp_template_title"><span data-i18n="kp_template">template</span> <input type="text" id="keep-template-input" placeholder="T3" style="width:4.5em"></label>
+        <button type="button" id="keep-tail-btn" data-i18n="kp_tail_btn">📜 Tail</button>
+        <label><span data-i18n="kp_lines">lines</span> <input type="number" id="keep-lines-input" min="1" max="2000" value="40" style="width:5em"></label>
+        <button type="button" id="keep-stop-job-btn" class="stop-btn" data-i18n="kp_stop_btn" data-i18n-title="kp_stop_title">⛔ Stop the job</button>
+        <button type="button" id="keep-delete-job-btn" class="stop-btn" data-i18n="kp_delete_btn" data-i18n-title="kp_delete_title">🗑 Delete the job</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="keep-ask-section">
+    <div class="section-header"><h2 data-i18n="kp_ask_t">Ask about the job</h2></div>
+    <div class="plan-form-row">
+      <input type="text" id="keep-question-input" class="grow-input" data-i18n-ph="kp_question_ph" placeholder="Where are we?">
+      <button type="button" id="keep-ask-btn" data-i18n="kp_ask_btn" data-i18n-title="kp_ask_title">💬 Ask (flow)</button>
+      <button type="button" id="keep-agent-btn" data-i18n="kp_agent_btn" data-i18n-title="kp_agent_title">🔎 Ask the agent</button>
+    </div>
+  </section>
+
+  <section id="keep-new-section">
+    <div class="section-header"><h2 data-i18n="kp_new_t">A new job</h2></div>
+    <div class="plan-form">
+      <div class="plan-form-row">
+        <label class="grow-label"><span data-i18n="kp_file">Log file (Attach, Drain or Tail of any file)</span>
+          <input type="text" id="keep-file-input" class="grow-input" placeholder="runs/train.log">
+        </label>
+        <button type="button" id="keep-attach-btn" data-i18n="kp_attach_btn" data-i18n-title="kp_attach_title">📎 Attach</button>
+      </div>
+      <div class="plan-form-row">
+        <label class="grow-label"><span data-i18n="kp_command">Command (Start)</span>
+          <input type="text" id="keep-command-input" class="grow-input" placeholder="python train.py --epochs 10">
+        </label>
+        <label><span data-i18n="kp_progress">progress pattern</span> <input type="text" id="keep-progress-input" placeholder="step (\d+)/(\d+)"></label>
+        <button type="button" id="keep-start-btn" data-i18n="kp_start_btn" data-i18n-title="kp_start_title">▶ Start</button>
+      </div>
+      <label class="grow-label"><span data-i18n="kp_note">What the run should do (a note for the model)</span>
+        <input type="text" id="keep-note-input" class="grow-input" placeholder="400 tasks, ~40 min">
+      </label>
+    </div>
+  </section>
+
+  <section id="keep-log-section" class="hidden">
+    <div class="section-header"><h2><span data-i18n="log">Log</span> <span id="keep-log-status" class="log-status"></span></h2><button type="button" id="keep-stop-btn" class="stop-btn" disabled data-i18n="stop" data-i18n-title="stop_title">🛑 Stop</button></div>
+    <pre id="keep-log" class="plan-log"></pre>
+  </section>
+
+  <section id="keep-history-section">
+    <div class="section-header">
+      <h2><span data-i18n="kp_history_t">History</span> <span id="keep-history-job" class="hint"></span></h2>
+      <button type="button" id="keep-history-clear-btn" data-i18n="kp_clear_btn">🧹 Clear</button>
+    </div>
+    <p class="hint" data-i18n="kp_history_hint">Every finished command of this job, newest last; kept in this browser across reloads until Clear.</p>
+    <textarea id="keep-history" class="keep-history" spellcheck="false" readonly></textarea>
+  </section>
+</main>
+
+<!-- EXPORT: glossaries, drawn by /transfer.js (transfer.py) -->
+<main id="export-view" class="view-panel hidden"><div id="transfer"></div></main>
+
 <main id="files-view" class="view-panel hidden">
   <div class="section-header">
     <h2 data-i18n="tab_files">Files</h2>
@@ -500,6 +670,7 @@
     </div>
   </div>
   <p class="hint" data-i18n="files_hint">Browses the currently selected project's own root directory — pick a project in the top bar first.</p>
+  <p class="hint"><span data-i18n="files_root">Project folder:</span> <code id="files-root"></code></p>
   <div class="inline-dialog hidden" id="files-mkdir-dialog">
     <input type="text" id="files-mkdir-input" data-i18n-ph="mkdir_ph" placeholder="folder/name">
     <button type="button" id="files-mkdir-create-btn" data-i18n="create">Create</button>
@@ -520,6 +691,7 @@
   <div class="side-panel-header">
     <span id="side-panel-breadcrumb"></span>
     <button id="side-panel-edit-btn" class="icon-btn hidden" data-i18n-title="edit_raw_title">&#9998;</button>
+    <button id="side-panel-khors-btn" class="icon-btn hidden" title="khors: the md editor with a model, element buttons, Save as ODT / ODP">&#9728;&#65039;</button>
     <button id="side-panel-close">&times;</button>
   </div>
   <div id="side-panel-content" class="md-content"></div>
@@ -617,11 +789,14 @@
 <script src="https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
 <script>mermaid.initialize({ startOnLoad: false, theme: 'default' });</script>
+<script src="/khors/static/khors.js" onerror="window.Khors = undefined"></script>
 <script src="lang/uk.js"></script>
 <script src="lang/de.js"></script>
 <script src="lang/fr.js"></script>
 <script src="lang/es.js"></script>
 <script src="lang/pt.js"></script>
 <script src="app.js"></script>
+<script src="/transfer.js" defer></script>
+<script src="/netguard.js" defer></script>  <!-- password + network warning (netguard.py) -->
 </body>
 </html>

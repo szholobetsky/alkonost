@@ -11,6 +11,14 @@ test("md() renders headings, bold, and inline code", () => {
   assert.match(html, /<code>inline code<\/code>/);
 });
 
+test("md() escapes inline code once: `<form>` reads <form>, not &lt;form&gt;", () => {
+  const app = loadApp();
+  const html = app.md("This view contains the `<form>` element and `a && b`.");
+  assert.match(html, /<code>&lt;form&gt;<\/code>/);
+  assert.match(html, /<code>a &amp;&amp; b<\/code>/);
+  assert.doesNotMatch(html, /&amp;lt;|&amp;amp;/);
+});
+
 test("md() converts a pipe table into an HTML table", () => {
   const app = loadApp();
   const html = app.md("| A | B |\n|---|---|\n| 1 | 2 |\n");

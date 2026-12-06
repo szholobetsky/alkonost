@@ -83,8 +83,9 @@ function md(text) {
   // Step 2 — escape ALL HTML entities in remaining text (prevents <tag> injection)
   s = s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-  // Step 3 — inline code
-  s = s.replace(/`([^`]+)`/g, (_, c) => `<code>${escHtml(c)}</code>`);
+  // Step 3 — inline code. Step 2 has escaped it already: escaping again showed
+  // `<form>` as the text "&lt;form&gt;" (&lt; -> &amp;lt;).
+  s = s.replace(/`([^`]+)`/g, (_, c) => `<code>${c}</code>`);
 
   // Step 3b — links [text](url): relative paths, http(s), and the in-app "src:" (a glossary
   // source); any other scheme (javascript:, data:) stays text
@@ -241,6 +242,13 @@ async function restoreLastSelection() {
       $("#plan-select").value = cfg.last_plan;
       await onPlanChange();
     }
+  } else {
+    // nothing remembered: the folder alkonost was started in, when it is a project itself
+    const here = state.projects.find(p => p.rel === ".");
+    if (here) {
+      $("#project-select").value = here.id;
+      await onProjectChange();
+    }
   }
 }
 
@@ -251,11 +259,18 @@ async function loadProjects() {
   renderProjectSelect();
 }
 
+// A project's name in the selector: its path from the folder alkonost was started in — names repeat
+// (work_229 in several experiments); the start folder itself is ". (name)".
+function projectLabel(p) {
+  const rel = p.rel || p.name;
+  return rel === "." ? `. (${p.name})` : rel;
+}
+
 function renderProjectSelect() {
   const sel = $("#project-select");
   const keep = sel.value;
   sel.innerHTML = `<option value="">${t("select_project_opt")}</option>` +
-    state.projects.map(p => `<option value="${p.id}">${p.name} (${p.plan_count})</option>`).join("");
+    state.projects.map(p => `<option value="${p.id}" title="${escapeAttr(p.root || "")}">${escHtml(projectLabel(p))} (${p.plan_count})</option>`).join("");
   if (keep) sel.value = keep;
   renderNoProjectsBanner();
 }
@@ -826,6 +841,8 @@ function showSidePanel(breadcrumb, content, sourceItemId, editable) {
 
   state.sidePanel = { kind: editable ? editable.kind : null, id: editable ? editable.id : null, raw: content, editing: false, dirty: false };
   $("#side-panel-edit-btn").classList.toggle("hidden", !editable);
+  const sunBtn = $("#side-panel-khors-btn");      // khors's ☀: only where khors loaded (and in the page, not the tests)
+  if (sunBtn) sunBtn.classList.toggle("hidden", !editable || typeof window === "undefined" || !window.Khors);
   exitEditMode(true);
 
   const crumb = $("#side-panel-breadcrumb");
@@ -925,6 +942,29 @@ async function openItemPanel(itemId) {
 // Instead: a plain textarea over the raw file plus a live preview using
 // the same md() renderer the read-only view already uses, so "what will
 // this look like" is answered directly rather than needing to imagine it.
+
+// ☀ beside the pencil (khors, the sun god) opens the item / spec in khors's drawer (the model at the cursor /
+// over a selection, element buttons, Save as ODT / ODP); it saves through the same routes as the plain editor.
+// The pencil stays the plain editor — alkonost is mostly for reading, a small change needs no more (the author).
+function openInKhors() {
+  const { kind, id } = state.sidePanel;
+  const route = kind === "spec"
+    ? `/api/spec?project=${encodeURIComponent(state.projectId)}&plan=${encodeURIComponent(state.plan)}&spec_id=${encodeURIComponent(id)}`
+    : `/api/item?project=${encodeURIComponent(state.projectId)}&plan=${encodeURIComponent(state.plan)}&item_id=${encodeURIComponent(id)}`;
+  Khors.open({
+    text: state.sidePanel.raw, base: "/khors", lang: state.lang,
+    title: $("#side-panel-breadcrumb").textContent.trim(), name: `${state.plan}-${id}`,
+    save: async raw => {
+      await fetchJSON(route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ raw }) });
+      if (state.sidePanel.kind === kind && state.sidePanel.id === id) {
+        state.sidePanel.raw = raw;
+        const contentEl = $("#side-panel-content");
+        contentEl.innerHTML = md(raw);
+        renderMermaid(contentEl);
+      }
+    },
+  });
+}
 
 function toggleEditMode() {
   if (state.sidePanel.editing) {
@@ -1226,6 +1266,7 @@ async function onPlanChange() {
   if (currentView() === "radogast") refreshRadogastView();
   if (currentView() === "axis") refreshAxisView();
   if (currentView() === "spec") refreshSpecView();
+  if (currentView() === "build") refreshBuildView();
 }
 
 async function browsePlanmd() {
@@ -1256,8 +1297,8 @@ async function browsePlanmd() {
 
 const VIEW_ELS = {
   init: "#init-view", plan: "#plan-view", radogast: "#radogast-view", axis: "#axis-view",
-  spec: "#spec-view", tasks: "#main", settings: "#settings-view",
-  files: "#files-view", glossary: "#glossary-view",
+  spec: "#spec-view", build: "#build-view", tasks: "#main", settings: "#settings-view",
+  files: "#files-view", glossary: "#glossary-view", export: "#export-view", keep: "#keep-view",
 };
 
 function switchView(view) {
@@ -1272,9 +1313,11 @@ function switchView(view) {
   if (view === "radogast") refreshRadogastView();
   if (view === "axis") refreshAxisView();
   if (view === "spec") refreshSpecView();
+  if (view === "build") refreshBuildView();
   if (view === "settings") loadSettings();
   if (view === "files") refreshFiles();
   if (view === "glossary") refreshGlossaryView();
+  if (view === "keep") refreshKeepView();
 }
 
 function currentView() {
@@ -1359,16 +1402,20 @@ async function stopLaunch(prefix) {
 // second subprocess, and streamLog's own EventSource-replace above would
 // silently drop the view of the first one, though it keeps running).
 const _BUSY_GROUP_BTNS = {
+  // one log slot for the Keep page: one 1bcoder command at a time
+  keep: ["#keep-list-btn", "#keep-status-btn", "#keep-drain-btn", "#keep-tail-btn", "#keep-stop-job-btn", "#keep-delete-job-btn",
+         "#keep-ask-btn", "#keep-agent-btn", "#keep-attach-btn", "#keep-start-btn", "#keep-flow-help-btn"],
   axis: ["#axis-rag-index-btn", "#axis-generate-btn", "#axis-compose-btn", "#axis-flow-help-btn"],
   // Per-node "redo" buttons in the tree are dynamic (one per node) and not
   // covered here, but the two static ones sharing this same "plan" log
   // slot are — continueLayer() and resumePlan() are different operations
   // on the same plan_dir and must not run concurrently.
-  plan: ["#plan-continue-btn", "#plan-resume-btn"],
+  plan: ["#plan-continue-btn", "#plan-resume-btn", "#plan-propose-btn"],
   radogast: ["#radogast-derive-index-btn", "#radogast-derive-full-btn", "#radogast-save-target-btn", "#radogast-help-btn", "#radogast-analyze-btn"],
   // Per-node "redo" buttons in the spec list are dynamic and not covered
   // here, but the static ones sharing this same "spec" log slot are.
-  spec: ["#spec-flow-help-btn", "#spec-generate-btn", "#spec-task-btn"],
+  spec: ["#spec-flow-help-btn", "#spec-generate-btn", "#spec-task-btn", "#spec-contract-btn"],
+  build: ["#build-flow-help-btn", "#build-pseudo-btn", "#build-code-btn"],
   // building the glossary and building its search index both run 1bcoder over the same folder
   glossary: ["#glossary-flow-help-btn", "#glossary-build-btn", "#glossary-rag-btn", "#glossary-relink-btn",
              "#glossary-html-btn", "#glossary-contents-btn", "#glossary-cmd-btn"],
@@ -1468,8 +1515,11 @@ function restoreLogs() {
     axis: (status) => { if (status === "done") loadAxisRagProjects(); },
     spec: (status) => { if (status === "done") renderSpecList(); },
     glossary: () => refreshGlossaryView(),
+    build: () => refreshBuildView(),
+    // a command that finished while the page was away goes into its job's history once (#launch id)
+    keep: () => { try { keepRecord(localStorage.getItem("alkonost-launch-keep")); } catch (e) { /* ignore */ } },
   };
-  ["init", "plan", "radogast", "axis", "spec", "glossary"].forEach(prefix => {
+  ["init", "plan", "radogast", "axis", "spec", "glossary", "build", "keep"].forEach(prefix => {
     let launchId;
     try { launchId = localStorage.getItem(`alkonost-launch-${prefix}`); } catch (e) { return; }
     if (!launchId) return;
@@ -1501,7 +1551,9 @@ async function generatePlan() {
   const flow = $("#plan-flow-select").value;
   const mode = $("#plan-mode-select").value;
   const maxdepth = mode === "layer1" ? 1 : (parseInt($("#plan-maxdepth-input").value, 10) || 1);
-  const extra = $("#plan-extra-input").value.trim();
+  let extra = $("#plan-extra-input").value.trim();
+  if ($("#plan-question-checkbox").checked && !/--questions?\b/.test(extra)) extra = `${extra} --question`.trim();
+  if ($("#plan-index-stop-checkbox").checked && !/--index-stop\b/.test(extra)) extra = `${extra} --index-stop`.trim();
   try {
     const { launch_id } = await fetchJSON(`/api/plan/generate?project=${encodeURIComponent(state.projectId)}`, {
       method: "POST",
@@ -1522,8 +1574,10 @@ async function refreshPlanView() {
   $("#plan-engine-picker").classList.add("hidden");
   if (!hasPlan) {
     $("#plan-tree-container").innerHTML = "";
+    $("#plan-questions-section").classList.add("hidden");
     return;
   }
+  renderPlanQuestions();
   let engine = "";
   try {
     ({ engine } = await fetchJSON(`/api/plan/engine?project=${encodeURIComponent(state.projectId)}&plan=${encodeURIComponent(state.plan)}`));
@@ -1553,7 +1607,20 @@ async function renderPlanTree() {
   const container = $("#plan-tree-container");
   try {
     const tree = await fetchJSON(`/api/planmd/tree?project=${encodeURIComponent(state.projectId)}&plan=${encodeURIComponent(state.plan)}`);
-    container.innerHTML = tree.length ? `<ul>${tree.map(planNodeHtml).join("")}</ul>` : `<p class="hint">${t("no_items_yet")}</p>`;
+    // index.md first: the root, whose "## N." sections the level-1 nodes grow from -- opened and
+    // edited like any node (no redo here: it is the plan's own start)
+    let hasIndex = false;
+    try {
+      await fetchJSON(`/api/item?project=${encodeURIComponent(state.projectId)}&plan=${encodeURIComponent(state.plan)}&item_id=index`);
+      hasIndex = true;
+    } catch (e) { /* a plan without one yet */ }
+    const indexRow = hasIndex ? `
+    <li>
+      <div class="plan-node-row" data-id="index">
+        <span class="plan-node-open">index.md — ${escHtml(t("plan_index"))}</span>
+      </div>
+    </li>` : "";
+    container.innerHTML = (tree.length || hasIndex) ? `<ul>${indexRow}${tree.map(planNodeHtml).join("")}</ul>` : `<p class="hint">${t("no_items_yet")}</p>`;
     container.querySelectorAll(".plan-node-open").forEach(el => {
       el.addEventListener("click", () => openItemPanel(el.closest(".plan-node-row").dataset.id));
     });
@@ -1992,14 +2059,194 @@ async function generateAxisPlan() {
   }
 }
 
+// ── QUESTIONS of the plan (--question): the answers live in the plan files ──
+
+// a proposal is a button (as vyrii's interview): the one equal to the saved answer is lit;
+// a click saves it at once; your own words: the field + Save or Enter
+function questionHtml(q, i) {
+  const props = (q.proposals || []).map(p =>
+    `<button type="button" class="q-proposal${q.answer === p ? " q-chosen" : ""}" data-i="${i}" data-v="${escapeAttr(p)}">${escHtml(p)}</button>`).join(" ");
+  return `
+    <div class="q-row${q.answer ? " q-answered" : ""}">
+      <div class="q-text"><span class="q-node">${escHtml(q.node)}</span> ${escHtml(q.q)}</div>
+      ${props ? `<div class="q-proposals">${props}</div>` : ""}
+      <div class="q-answer-row">
+        <input type="text" class="q-answer" data-i="${i}" value="${escapeAttr(q.answer || "")}" placeholder="${escapeAttr(t("q_answer_ph"))}">
+        <button type="button" class="q-save" data-i="${i}">${t("save")}</button>
+      </div>
+    </div>`;
+}
+
+async function renderPlanQuestions() {
+  const section = $("#plan-questions-section");
+  const box = $("#plan-questions-container");
+  let qs = [];
+  try {
+    ({ questions: qs } = await fetchJSON(
+      `/api/plan/questions?project=${encodeURIComponent(state.projectId)}&plan=${encodeURIComponent(state.plan)}`));
+  } catch (e) {
+    section.classList.add("hidden");
+    return;
+  }
+  section.classList.toggle("hidden", !qs.length);
+  if (!qs.length) { box.innerHTML = ""; return; }
+  const open = qs.filter(q => !q.answer).length;
+  box.innerHTML = `<p class="hint">${escHtml(t("q_count", { n: qs.length, open }))}</p>` + qs.map(questionHtml).join("");
+  const save = async (i, answer) => {
+    const q = qs[i];
+    try {
+      await fetchJSON(`/api/plan/answer?project=${encodeURIComponent(state.projectId)}&plan=${encodeURIComponent(state.plan)}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ node: q.node, n: q.n, answer }),
+      });
+      renderPlanQuestions();
+    } catch (e) {
+      alert(t("save_failed", { msg: e.message }));
+    }
+  };
+  box.querySelectorAll(".q-proposal").forEach(b => b.addEventListener("click", () => save(+b.dataset.i, b.dataset.v)));
+  box.querySelectorAll(".q-save").forEach(b => b.addEventListener("click", () =>
+    save(+b.dataset.i, box.querySelector(`.q-answer[data-i="${b.dataset.i}"]`).value.trim())));
+  box.querySelectorAll(".q-answer").forEach(inp => inp.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); save(+inp.dataset.i, inp.value.trim()); }
+  }));
+}
+
+async function proposeAnswers() {
+  if (!state.projectId || !state.plan) { alert(t("need_project_plan")); return; }
+  try {
+    const { launch_id } = await fetchJSON(
+      `/api/plan/propose?project=${encodeURIComponent(state.projectId)}&plan=${encodeURIComponent(state.plan)}`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    streamLog(launch_id, "plan", (status) => { if (status === "done") renderPlanQuestions(); }, $("#plan-propose-btn"));
+  } catch (e) {
+    alert(t("launch_failed", { msg: e.message }));
+  }
+}
+
+// ── BUILD view — the idea cards (deepagent_pseudo), the code + tests (deepagent_build) ──
+// The files are only read here (the same side panel as the plan and the specs); a code file is shown
+// in a fence so the markdown renderer leaves it as it is.
+
+function _buildUrl(path, extra) {
+  return `${path}?project=${encodeURIComponent(state.projectId)}&plan=${encodeURIComponent(state.plan)}${extra || ""}`;
+}
+
+function buildFileLink(kind, path) {
+  return `<a href="#" class="build-file" data-kind="${kind}" data-path="${escapeAttr(path)}">${escHtml(path)}</a>`;
+}
+
+async function refreshBuildView() {
+  const box = $("#build-status-container");
+  if (!state.projectId || !state.plan) {
+    box.innerHTML = `<p class="hint">${t("sp_select_plan")}</p>`;
+    $("#build-cards-list").innerHTML = $("#build-code-list").innerHTML = "";
+    return;
+  }
+  let data;
+  try {
+    data = await fetchJSON(_buildUrl("/api/build/status"));
+  } catch (e) {
+    box.innerHTML = `<p class="hint">${escHtml(t("load_failed", { msg: e.message }))}</p>`;
+    return;
+  }
+  const rows = data.specs.map(r => `
+    <tr class="build-${escapeAttr(r.result || "none")}">
+      <td>${escHtml(r.spec)}</td>
+      <td>${r.cards.map(p => buildFileLink("pseudo", p)).join("<br>")}</td>
+      <td>${r.code.map(p => buildFileLink("build", p)).join("<br>")}</td>
+      <td>${r.tests.map(p => buildFileLink("build", p)).join("<br>")}</td>
+      <td title="${escapeAttr(r.output)}">${escHtml(r.result || "—")}${r.fixes ? ` (${escHtml(t("bd_fixes", { n: r.fixes }))})` : ""}</td>
+    </tr>`).join("");
+  box.innerHTML = data.specs.length
+    ? `<table class="build-table"><thead><tr><th>${t("bd_spec")}</th><th>${t("bd_cards")}</th><th>${t("bd_code")}</th><th>${t("bd_tests")}</th><th>${t("bd_result")}</th></tr></thead><tbody>${rows}</tbody></table>`
+    : `<p class="hint">${t("bd_none")}</p>`;
+  $("#build-cards-list").innerHTML = data.cards.map(p => buildFileLink("pseudo", p)).join("<br>") || `<p class="hint">—</p>`;
+  $("#build-code-list").innerHTML = data.code.map(p => buildFileLink("build", p)).join("<br>") || `<p class="hint">—</p>`;
+  document.querySelectorAll("#build-view .build-file").forEach(a => a.addEventListener("click", (e) => {
+    e.preventDefault();
+    openBuildFile(a.dataset.kind, a.dataset.path);
+  }));
+}
+
+async function openBuildFile(kind, path) {
+  try {
+    const data = await fetchJSON(_buildUrl("/api/build/file", `&kind=${kind}&path=${encodeURIComponent(path)}`));
+    const fence = "`".repeat(Math.max(3, ...((data.content.match(/`+/g) || []).map(s => s.length + 1))));
+    const body = path.endsWith(".md") ? data.content : `${fence}\n${data.content}\n${fence}`;
+    showSidePanel(`${kind === "pseudo" ? t("bd_cards") : t("bd_code")}: ${path}`, body + (data.truncated ? `\n\n${t("bd_truncated")}` : ""));
+  } catch (e) {
+    showSidePanel(path, t("load_failed", { msg: e.message }));
+  }
+}
+
+async function runBuild(step, btn) {
+  if (!state.projectId || !state.plan) { alert(t("need_project_plan")); return; }
+  const body = {
+    step,
+    extra: $("#build-extra-input").value.trim(),
+    test_cmd: $("#build-test-cmd-input").value.trim(),
+    fix: parseInt($("#build-fix-input").value, 10) || 0,
+    paranoid: $("#build-paranoid-checkbox").checked,
+  };
+  try {
+    const { launch_id } = await fetchJSON(_buildUrl("/api/build/run"), {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    streamLog(launch_id, "build", () => refreshBuildView(), btn);
+  } catch (e) {
+    alert(t("launch_failed", { msg: e.message }));
+  }
+}
+
 // ── SPEC view — deepagent_spec over the currently selected plan ─────────
 
 async function refreshSpecView() {
   if (!state.projectId || !state.plan) {
     $("#spec-list-container").innerHTML = `<p class="hint">${t("sp_select_plan")}</p>`;
+    $("#spec-contract-text").value = "";
     return;
   }
+  await loadSpecContract();
   await renderSpecList();
+}
+
+function _specContractUrl(suffix) {
+  return `/api/spec/contract${suffix || ""}?project=${encodeURIComponent(state.projectId)}&plan=${encodeURIComponent(state.plan)}`;
+}
+
+async function loadSpecContract() {
+  try {
+    const data = await fetchJSON(_specContractUrl());
+    $("#spec-instruction-input").value = data.instruction || "";
+    $("#spec-project-input").value = data.project_dir || "";
+    $("#spec-contract-text").value = data.contract || "";
+  } catch (e) { /* the form works without it */ }
+}
+
+function _specInputs() {
+  return { instruction: $("#spec-instruction-input").value, project_dir: $("#spec-project-input").value.trim() };
+}
+
+async function writeSpecContract() {
+  if (!state.projectId || !state.plan) { alert(t("need_project_plan")); return; }
+  try {
+    const { launch_id } = await fetchJSON(_specContractUrl("/generate"), {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(_specInputs()) });
+    streamLog(launch_id, "spec", (status) => { if (status === "done") loadSpecContract(); }, $("#spec-contract-btn"));
+  } catch (e) {
+    alert(t("launch_failed", { msg: e.message }));
+  }
+}
+
+async function saveSpecContract() {
+  if (!state.projectId || !state.plan) { alert(t("need_project_plan")); return; }
+  try {
+    await fetchJSON(_specContractUrl(), {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ..._specInputs(), contract: $("#spec-contract-text").value }) });
+  } catch (e) {
+    alert(t("save_failed", { msg: e.message }));
+  }
 }
 
 function specNodeHtml(id) {
@@ -2039,12 +2286,13 @@ async function generateSpec() {
     profile: $("#spec-profile-input").value.trim(),
     predictable: $("#spec-predictable-checkbox").checked,
     extra: $("#spec-extra-input").value.trim(),
+    ..._specInputs(),
   };
   try {
     const { launch_id } = await fetchJSON(
       `/api/spec/generate?project=${encodeURIComponent(state.projectId)}&plan=${encodeURIComponent(state.plan)}`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    streamLog(launch_id, "spec", (status) => { if (status === "done") renderSpecList(); }, $("#spec-generate-btn"));
+    streamLog(launch_id, "spec", (status) => { if (status === "done") { renderSpecList(); loadSpecContract(); } }, $("#spec-generate-btn"));
   } catch (e) {
     alert(t("launch_failed", { msg: e.message }));
   }
@@ -2376,7 +2624,8 @@ async function openGlossarySource(ref, term) {
 // relink / html / contents / find / extract / show / filter — 1bcoder's other /flow glossary commands
 async function runGlossaryCommand(cmd, args, btn) {
   if (!glossaryState.name) { alert(t("gl_pick_glossary")); return; }
-  const body = { cmd, args: args || "", synonyms: cmd === "relink" && $("#glossary-synonyms-checkbox").checked };
+  const body = { cmd, args: args || "", synonyms: cmd === "relink" && $("#glossary-synonyms-checkbox").checked,
+                 full: cmd === "vectors" && $("#glossary-vectors-full-checkbox").checked };
   try {
     const { launch_id } = await fetchJSON(glossaryApi("run", glossaryState.name), {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -2399,6 +2648,10 @@ async function buildGlossary() {
     all: $("#glossary-all-checkbox").checked, prune: $("#glossary-prune-checkbox").checked,
     jev: $("#glossary-jev-checkbox").checked,
     jev_model: $("#glossary-jev-model-input").value.trim(), jev_host: $("#glossary-jev-host-input").value.trim(),
+    jev_min_seen: $("#glossary-jev-min-seen-input").value.trim(),
+    chunk: $("#glossary-chunk-input").value.trim(), overlap: $("#glossary-overlap-input").value.trim(),
+    redefine: $("#glossary-redefine-checkbox").checked, refact: $("#glossary-refact-checkbox").checked,
+    tabular: $("#glossary-tabular-checkbox").checked,
     extra: $("#glossary-extra-input").value.trim(),
   };
   try {
@@ -2461,7 +2714,7 @@ const LANGS = [["en", "EN — English"], ["uk", "UK — Українська"], 
 const I18N = {
   en: {
     // files view (the first strings, from the stub)
-    tab_files: "Files", refresh: "Refresh", new_folder: "New folder", upload: "Upload",
+    tab_files: "Files", nav_export: "Export", refresh: "Refresh", new_folder: "New folder", upload: "Upload",
     create: "Create", cancel: "Cancel", loading: "Loading…",
     select_project: "Select a project first", select_file: "Select a file or folder",
     view: "View", delete_btn: "Delete", mkdir_ph: "folder/name",
@@ -2473,7 +2726,31 @@ const I18N = {
     // sidebar
     tagline: "deepagent_* cockpit",
     nav_init: "Init", nav_plan: "Plan", nav_radogast: "Radogast", nav_axis: "Axis", nav_spec: "Spec",
-    nav_tasks: "Tasks", nav_settings: "Settings", nav_glossary: "Glossary",
+    nav_tasks: "Tasks", nav_settings: "Settings", nav_glossary: "Glossary", nav_keep: "Keep", files_root: "Project folder:",
+
+    // keep view
+    kp_t: "Keep a long run", kp_help_title: "1bcoder's /flow help keep",
+    kp_hint: "Every button runs one 1bcoder command (<code>/flow keep …</code>, <code>/tail</code>, the agent <code>keep_process</code>) with the model from Settings; nothing runs by itself. <b>Status</b> and <b>Drain</b> are what Python measures — no model; <b>Ask</b> adds the model's reading.",
+    kp_job: "Job", kp_jobs_n: "{n} job(s) in this project", kp_no_jobs: "no jobs yet — Attach a log or Start a command below",
+    kp_list_btn: "📋 List", kp_status_btn: "📊 Status", kp_status_title: "/flow keep status — the digest and PYTHON FACTS, no model",
+    kp_drain_btn: "🧩 Drain", kp_drain_title: "/flow keep drain — the log's structure (templates, rare lines); a template number shows its lines",
+    kp_template: "template", kp_template_title: "Drain one template: T and its number, e.g. T3 (from a Drain before)",
+    kp_tail_btn: "📜 Tail", kp_lines: "lines",
+    kp_stop_btn: "⛔ Stop the job", kp_stop_title: "/flow keep stop — kills the job's process and its children",
+    kp_stop_confirm: "Kill the job '{name}' and its children?",
+    kp_delete_btn: "🗑 Delete the job", kp_delete_title: "/flow keep delete — removes the job's folder .1bcoder/keep/<name>/ (a running job: stop it first; an attached job's own log stays)",
+    kp_delete_confirm: "Delete the job '{name}' (its folder .1bcoder/keep/{name}/ with log, digest state and exit code)?",
+    kp_ask_t: "Ask about the job", kp_question_ph: "Where are we? Is anything wrong?",
+    kp_ask_btn: "💬 Ask (flow)", kp_ask_title: "/flow keep <job> <question> — one model call over the digest (weak models)",
+    kp_agent_btn: "🔎 Ask the agent", kp_agent_title: "/agent keep_process — the model searches the log itself (strong models)",
+    kp_new_t: "A new job", kp_file: "Log file (Attach; Drain or Tail of a file when no job is named)",
+    kp_attach_btn: "📎 Attach", kp_attach_title: "/flow keep attach <job> <log> — a run started elsewhere; 1bcoder finds the process writing the log",
+    kp_command: "Command (Start)", kp_progress: "progress pattern",
+    kp_start_btn: "▶ Start", kp_start_title: "/flow keep start <job> -- <command> — launched detached, survives 1bcoder and this page",
+    kp_note: "What the run should do (a note the model checks the log against)",
+    kp_history_t: "History", kp_history_any: "— List and files", kp_clear_btn: "🧹 Clear",
+    kp_history_hint: "Every finished command of this job, newest last; kept in this browser across reloads until Clear.",
+    kp_files_attach: "⏳ Keep attach", kp_files_attach_title: "Open the Keep page with this file as the log to attach",
 
     // top bar
     refresh_btn: "⟳ Refresh", refresh_title: "Re-scan for projects/plans on disk",
@@ -2614,6 +2891,28 @@ const I18N = {
     sp_task_btn: "📋 Generate tasks.md", sp_list_t: "Specs for this plan",
     sp_redo_title: "Delete and regenerate this one spec unit (no subtree — spec units are flat/independent)",
     sp_select_plan: "Select a plan in the top bar first.", sp_none_yet: "No specs generated yet.",
+    plan_index: "the root: its ## sections are the level-1 items",
+    idx_stop_checkbox: "Stop after index.md to check it (--index-stop): fix it on the Plan tab, then ▶️ Resume grows the tree from it",
+    // the Build tab
+    nav_build: "Build", bd_title: "Idea cards, code and tests",
+    bd_hint: "Over the plan selected in the top bar, after its specs: <code>deepagent_pseudo</code> writes the idea cards (each spec adds its <code>## spec &lt;id&gt;</code> section to its files, in <code>.1bcoder/pseudo/&lt;plan&gt;/</code>), then <code>deepagent_build</code> writes the code of each spec from its cards, then its tests, runs them and, with Fix, sends the failures back (<code>.1bcoder/build/&lt;plan&gt;/</code>).",
+    bd_pseudo_btn: "🧩 Write the idea cards", bd_code_btn: "🔨 Write the code and tests",
+    bd_paranoid: "Paranoid: back up every file before it is overwritten (<file>.bkup, as /bkup)",
+    bd_test_cmd: "Test command", bd_fix: "Fix rounds", bd_specs_t: "By spec", bd_files_t: "Files",
+    bd_cards: "Idea cards", bd_code: "Code and tests", bd_tests: "Tests", bd_spec: "Spec", bd_result: "Tests run",
+    bd_fixes: "{n} fix round(s)", bd_none: "No idea cards or code for this plan yet.",
+    bd_truncated: "(the file is longer: only its start is shown)",
+    // questions of the plan (--question) and the contract of the specs
+    q_checkbox: "Questions for the customer (--question): each item ends with QUESTIONS:, answered on the Plan tab",
+    q_title: "Questions for the customer", q_propose_btn: "💡 Propose answers",
+    q_propose_title: "The model proposes 2-3 answers to every open question (/flow deepagent_clarify propose)",
+    q_hint: "The <code>QUESTIONS:</code> of the plan's items (a plan made with <code>--question</code>). A click on a proposed answer saves it (the chosen one is lit); your own words: the field, then Save or Enter. An answer is written as <code>ANSWER:</code> right under its question, in the plan file itself; the specs of that item read it, and the contract of the specs reads every answer.",
+    q_answer_ph: "the customer's answer (empty = open)", q_count: "{n} question(s), {open} still open",
+    sc_instruction: "Instruction for the contract of the specs",
+    sc_instruction_ph: "technologies, kinds of tests, a new project or an existing one, where it lies…",
+    sc_project: "Project folder", sc_project_ph: "the folder of the code (its tree goes into the contract)",
+    sc_write_btn: "📜 Write the contract of the specs", sc_title: "The contract of the specs",
+    sc_hint: "<code>.1bcoder/agreement/&lt;plan&gt;/contract_spec.md</code> — written in one call before the first spec (technologies, libraries, layout, data, tests and acceptance, principles, naming, errors, configuration, review, out of scope) from the plan's contract, tree, answers and facts, your instruction and the project folder. Every spec reads it. Edit it here before generating the specs.",
 
     // settings
     st_runtime: "1bcoder runtime",
@@ -2637,6 +2936,14 @@ const I18N = {
     gl_jev: "Check with jev (KIND, facts)",
     gl_jev_title: "A decision model (tev1) judges each new term: domain / technology / noise; with full articles it also checks definitions and facts against the text. A jev model or host implies this.",
     gl_jev_model: "jev model", gl_jev_host: "jev host", gl_build_btn: "📖 Build / continue",
+    gl_jev_min_seen: "ask jev after", gl_jev_min_seen_title: "jev is asked a term's KIND once the term has come up this many times (default 2; 1 = every new term at once). A task key, a number or a version is noise by rule, without a question.",
+    gl_chunk: "chunk, tokens", gl_chunk_title: "How much text one model call reads (default 1000). Bigger chunks: fewer calls, a faster run, if the model's context holds them.",
+    gl_overlap: "overlap", gl_overlap_title: "Tokens shared by two neighbouring chunks (default 50)",
+    gl_redefine: "Rewrite definitions", gl_redefine_title: "Start the definitions of every term this run touches afresh (e.g. after moving to a better model); without it, definitions only grow",
+    gl_refact: "Rewrite facts", gl_refact_title: "Start the facts afresh instead of adding to them",
+    gl_tabular: "Tables too (csv, json, yaml)", gl_tabular_title: "Also read csv / json / yaml / tsv files, with a prompt that profiles their columns",
+    gl_vectors_btn: "🧭 Vectors for Magura", gl_vectors_title: "/flow glossary vectors: simargl's index of the articles (<glossary>/.simargl) — Magura's «expand» finds the terms nearest to a task with it",
+    gl_vectors_full: "from scratch", gl_vectors_full_title: "Rebuild the index of the articles instead of adding the new and changed ones",
     gl_need_name: "Name the glossary (letters, digits, -, _).", gl_need_source: "Give a source: a file or folder of the project.",
     gl_browse_t: "Articles", gl_filter_ph: "filter by name…", gl_kind: "Kind", gl_kind_any: "any", gl_kind_unjudged: "not judged",
     gl_min_seen: "Seen ≥", gl_min_seen_title: "Support: in how many chunks of the source the term was found (SEEN:)",
@@ -2720,6 +3027,7 @@ function setLang(l) {
   try { localStorage.setItem("alkonost-lang", state.lang); } catch (e) { /* ignore */ }
   saveLastSelection({ lang: state.lang });
   applyLang(state.lang);
+  if (window.Khors && Khors.setLang) Khors.setLang(state.lang);   // khors's drawer, when open, follows
   renderProjectSelect();
   renderPlanSelect();
   updatePlanContinueHint();
@@ -2746,6 +3054,8 @@ function filesApiBase() {
 async function refreshFiles() {
   const tree = $("#files-tree");
   const preview = $("#files-preview");
+  const proj = (state.projects || []).find(p => p.id === state.projectId);
+  $("#files-root").textContent = proj ? `${proj.root}  (${projectLabel(proj)})` : "";
   if (!state.projectId) {
     tree.innerHTML = `<div class="placeholder-text">${t("select_project")}</div>`;
     preview.innerHTML = `<div class="placeholder-text">${t("select_file")}</div>`;
@@ -2823,7 +3133,8 @@ function filesShowInfo(info) {
   const preview = $("#files-preview");
   const escapedPath = info.path.replace(/'/g, "\\'");
   const actionBtns = !info.is_dir
-    ? `<button type="button" onclick="filesView('${escapedPath}')">${t("view")}</button>`
+    ? `<button type="button" onclick="filesView('${escapedPath}')">${t("view")}</button>
+       <button type="button" onclick="keepAttachFromFiles('${escapedPath}')" title="${escapeAttr(t("kp_files_attach_title"))}">${t("kp_files_attach")}</button>`
     : "";
   preview.innerHTML = `
     <div class="file-info-box">
@@ -2929,6 +3240,134 @@ async function filesUpload(input) {
   input.value = "";
 }
 
+// ── KEEP view — 1bcoder's /flow keep behind buttons (alkonost/keep.py) ──
+// Nothing runs by itself and nothing periodically (the author): opening the page only reads the
+// job names from .1bcoder/keep/ (files, no 1bcoder); every 1bcoder command is a button pressed.
+// What a command printed goes into the job's history — a big text field kept in this browser
+// (localStorage) across reloads until Clear, one per job (and one for List / a bare file: "*").
+
+function keepHistoryKey(projectId, name) {
+  return `alkonost-keep-history:${projectId || ""}:${name || "*"}`;
+}
+
+// What the keep command itself printed. The launch log also holds the command line alkonost ran
+// ("$ 1bcoder --scriptapply …"), the Settings steps before it (/ctx, /param … — each under a
+// "─── Step [n]" header) and "script complete": the command is the script's last step, so its
+// output is what follows the last header, without the echoed command (the entry's header has it).
+function keepCleanLog(text) {
+  let lines = String(text || "").split("\n");
+  if (lines.length && lines[0].startsWith("$ ")) lines.shift();
+  let last = -1;
+  lines.forEach((l, i) => { if (/^─── Step \[\d+\]/.test(l)) last = i; });
+  if (last >= 0) lines = lines.slice(last + 2);
+  while (lines.length && /^\s*(script complete)?\s*$/.test(lines[lines.length - 1])) lines.pop();
+  return lines.join("\n");
+}
+
+// one finished command as a history entry; the launch id makes it idempotent (a reload replays the log)
+function keepAppend(history, launchId, when, line, text) {
+  const tag = `#${launchId}`;
+  if (launchId && String(history || "").includes(tag)) return String(history || "");
+  const entry = `──── ${when}  ${line}  ${tag}\n${text}\n`;
+  return history ? `${String(history).replace(/\s+$/, "")}\n\n${entry}` : entry;
+}
+
+// a job's name suggested from a file path (Files → Keep attach): its base name, plain characters only
+function keepNameFromPath(path) {
+  const base = String(path || "").split(/[\\/]/).pop().replace(/\.[^.]*$/, "");
+  return base.replace(/[^A-Za-z0-9_.-]+/g, "_").replace(/^[_.]+|[_.]+$/g, "").slice(0, 64);
+}
+
+function keepName() { return $("#keep-name-input").value.trim(); }
+
+function keepShowHistory() {
+  const name = keepName();
+  let text = "";
+  try { text = localStorage.getItem(keepHistoryKey(state.projectId, name)) || ""; } catch (e) { /* ignore */ }
+  const ta = $("#keep-history");
+  ta.value = text;
+  ta.scrollTop = ta.scrollHeight;
+  $("#keep-history-job").textContent = name ? `— ${name}` : t("kp_history_any");
+}
+
+function keepClearHistory() {
+  try { localStorage.removeItem(keepHistoryKey(state.projectId, keepName())); } catch (e) { /* ignore */ }
+  keepShowHistory();
+}
+
+// a finished launch → its job's history (the launch → job mapping was saved when it started)
+function keepRecord(launchId) {
+  if (!launchId) return;
+  let meta = null;
+  try { meta = JSON.parse(localStorage.getItem(`alkonost-keep-launch:${launchId}`) || "null"); } catch (e) { meta = null; }
+  if (!meta) return;
+  const text = keepCleanLog($("#keep-log").textContent);
+  try {
+    const old = localStorage.getItem(meta.key) || "";
+    localStorage.setItem(meta.key, keepAppend(old, launchId, meta.when, meta.line, text));
+    localStorage.removeItem(`alkonost-keep-launch:${launchId}`);
+  } catch (e) { /* ignore: a full localStorage keeps the log on screen only */ }
+  if (meta.key === keepHistoryKey(state.projectId, keepName())) keepShowHistory();
+}
+
+async function refreshKeepJobs() {
+  const info = $("#keep-job-info");
+  if (!state.projectId) { info.textContent = t("select_project"); return; }
+  try {
+    const data = await fetchJSON(`/api/keep/jobs?project=${encodeURIComponent(state.projectId)}`);
+    const jobs = data.jobs || [];
+    state.keepJobs = jobs;
+    $("#keep-name-list").innerHTML = jobs.map(j => `<option value="${escapeAttr(j.name)}">`).join("");
+    info.textContent = jobs.length ? t("kp_jobs_n", { n: jobs.length }) : t("kp_no_jobs");
+  } catch (e) {
+    info.textContent = `${t("error_prefix")}${e.message}`;
+  }
+}
+
+function refreshKeepView() {
+  refreshKeepJobs();
+  keepShowHistory();
+}
+
+async function runKeep(cmd, btn) {
+  if (!state.projectId) { alert(t("need_project")); return; }
+  const name = keepName();
+  if (cmd === "stop" && !confirm(t("kp_stop_confirm", { name }))) return;
+  if (cmd === "delete" && !confirm(t("kp_delete_confirm", { name }))) return;
+  const body = {
+    cmd, name: cmd === "list" ? "" : name,
+    file: $("#keep-file-input").value.trim(), template: $("#keep-template-input").value.trim(),
+    lines: $("#keep-lines-input").value.trim(), note: $("#keep-note-input").value.trim(),
+    command: $("#keep-command-input").value.trim(), progress: $("#keep-progress-input").value.trim(),
+    question: $("#keep-question-input").value.trim(),
+  };
+  let res;
+  try {
+    res = await fetchJSON(`/api/keep/run?project=${encodeURIComponent(state.projectId)}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+  } catch (e) {
+    alert(`${t("error_prefix")}${e.message}`);
+    return;
+  }
+  const when = new Date().toLocaleString();
+  const key = keepHistoryKey(state.projectId, body.name);
+  try { localStorage.setItem(`alkonost-keep-launch:${res.launch_id}`, JSON.stringify({ key, when, line: res.line })); } catch (e) { /* ignore */ }
+  streamLog(res.launch_id, "keep", () => {
+    keepRecord(res.launch_id);
+    if (cmd === "attach" || cmd === "start" || cmd === "delete") refreshKeepJobs();
+  }, btn, true);
+}
+
+// Files → a file → "Keep attach": the Keep page with the path filled in; the person presses Attach
+function keepAttachFromFiles(path) {
+  switchView("keep");
+  $("#keep-file-input").value = path;
+  if (!keepName()) { $("#keep-name-input").value = keepNameFromPath(path); keepShowHistory(); }
+  $("#keep-new-section").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  $("#keep-attach-btn").focus();
+}
+
 async function init() {
   $("#refresh-btn").addEventListener("click", refreshProjectsAndPlans);
   $("#project-select").addEventListener("change", onProjectChange);
@@ -2955,6 +3394,11 @@ async function init() {
     $("#side-panel").classList.add("hidden");
   });
   $("#side-panel-edit-btn").addEventListener("click", toggleEditMode);
+  $("#side-panel-khors-btn").addEventListener("click", () => {
+    if (state.sidePanel.editing && !confirmDiscardIfDirty()) return;
+    exitEditMode(true);
+    openInKhors();
+  });
   $("#side-panel-save-btn").addEventListener("click", saveSidePanelEdit);
   $("#side-panel-cancel-btn").addEventListener("click", () => exitEditMode());
   $("#side-panel-textarea").addEventListener("input", onEditTextareaInput);
@@ -2998,10 +3442,28 @@ async function init() {
   $("#spec-flow-help-btn").addEventListener("click", () =>
     showFlowHelp("deepagent_spec", "spec", $("#spec-flow-help-btn")));
   $("#spec-generate-btn").addEventListener("click", generateSpec);
+  $("#spec-contract-btn").addEventListener("click", writeSpecContract);
+  $("#spec-contract-save-btn").addEventListener("click", saveSpecContract);
+  $("#plan-propose-btn").addEventListener("click", proposeAnswers);
+  $("#build-pseudo-btn").addEventListener("click", () => runBuild("pseudo", $("#build-pseudo-btn")));
+  $("#build-code-btn").addEventListener("click", () => runBuild("code", $("#build-code-btn")));
+  $("#build-refresh-btn").addEventListener("click", refreshBuildView);
+  $("#build-flow-help-btn").addEventListener("click", () =>
+    showFlowHelp("deepagent_build", "build", $("#build-flow-help-btn")));
+  $("#plan-questions-reload-btn").addEventListener("click", renderPlanQuestions);
   $("#spec-task-btn").addEventListener("click", generateTasksFromSpec);
-  ["init", "plan", "radogast", "axis", "spec", "glossary"].forEach(prefix => {
+  ["init", "plan", "radogast", "axis", "spec", "glossary", "build", "keep"].forEach(prefix => {
     $(`#${prefix}-stop-btn`).addEventListener("click", () => stopLaunch(prefix));
   });
+  [["#keep-list-btn", "list"], ["#keep-status-btn", "status"], ["#keep-drain-btn", "drain"],
+   ["#keep-tail-btn", "tail"], ["#keep-stop-job-btn", "stop"], ["#keep-delete-job-btn", "delete"], ["#keep-ask-btn", "ask"],
+   ["#keep-agent-btn", "agent"], ["#keep-attach-btn", "attach"], ["#keep-start-btn", "start"]]
+    .forEach(([sel, cmd]) => $(sel).addEventListener("click", () => runKeep(cmd, $(sel))));
+  $("#keep-flow-help-btn").addEventListener("click", () => showFlowHelp("keep", "keep", $("#keep-flow-help-btn")));
+  $("#keep-jobs-reload-btn").addEventListener("click", refreshKeepJobs);
+  $("#keep-name-input").addEventListener("input", keepShowHistory);
+  $("#keep-question-input").addEventListener("keydown", (e) => { if (e.key === "Enter") runKeep("ask", $("#keep-ask-btn")); });
+  $("#keep-history-clear-btn").addEventListener("click", keepClearHistory);
   $("#glossary-build-btn").addEventListener("click", buildGlossary);
   $("#glossary-flow-help-btn").addEventListener("click", () =>
     showFlowHelp("glossary", "glossary", $("#glossary-flow-help-btn")));
@@ -3017,7 +3479,8 @@ async function init() {
     if (e.target.closest && e.target.closest("a[data-local-link]")) e.preventDefault();
   });
   $("#glossary-rag-btn").addEventListener("click", indexGlossaryRag);
-  [["#glossary-relink-btn", "relink"], ["#glossary-html-btn", "html"], ["#glossary-contents-btn", "contents"]]
+  [["#glossary-relink-btn", "relink"], ["#glossary-html-btn", "html"], ["#glossary-contents-btn", "contents"],
+   ["#glossary-vectors-btn", "vectors"]]
     .forEach(([sel, cmd]) => $(sel).addEventListener("click", () => runGlossaryCommand(cmd, "", $(sel))));
   const runCmd = () => runGlossaryCommand($("#glossary-cmd-select").value, $("#glossary-cmd-input").value.trim(), $("#glossary-cmd-btn"));
   $("#glossary-cmd-btn").addEventListener("click", runCmd);

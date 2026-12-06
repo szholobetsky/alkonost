@@ -89,8 +89,27 @@ _TEMPLATES = {
     # empty for the filter, whose tokens come straight after "glossary".
     "glossary_cmd": ("alkonost_glossary_cmd.txt",
                      "/flow glossary {{cmd}} {{args}} --project {{name}}\n"),
+    # the Keep page (keep.py): one checked 1bcoder line per button -
+    # /flow keep list | status | drain | attach | start | stop, /tail, /flow keep <job> <question>,
+    # /agent keep_process Job <job>: <question>
+    "keep_cmd": ("alkonost_keep_cmd.txt", "{{line}}\n"),
     "spec_generate": ("alkonost_spec.txt",
                       "/flow deepagent_spec {{plan}} {{extra}}\n"),
+    # the contract of the specs alone (1bcoder deepagent_spec, one call): written again each
+    # time the button is pressed; --yes because no console reads the [1] go on [2] edit question
+    # -- the page shows the text and saves an edit itself (clarify.py)
+    "spec_contract": ("alkonost_spec_contract.txt",
+                      "/flow deepagent_spec contract {{plan}} {{extra}} --redo --yes\n"),
+    # the model's proposed answers to the plan's open QUESTIONS -> agreement/<plan>/proposals.json;
+    # the person answers on the Plan tab (clarify.py writes ANSWER: into the plan files)
+    # the Build tab: the idea cards of every spec (deepagent_pseudo), then the code + tests from them
+    # (deepagent_build: --test-cmd, --fix N in {{extra}})
+    "build_pseudo": ("alkonost_build_pseudo.txt",
+                     "/flow deepagent_pseudo {{plan}} {{extra}}\n"),
+    "build_code": ("alkonost_build_code.txt",
+                   "/flow deepagent_build {{plan}} {{extra}}\n"),
+    "plan_clarify_propose": ("alkonost_plan_clarify_propose.txt",
+                             "/flow deepagent_clarify propose {{plan}}\n"),
     "spec_redo": ("alkonost_spec_redo.txt",
                   "/flow deepagent_spec redo {{plan_dir}} {{unit_id}}\n"),
     # deepagent_task itself makes NO LLM calls -- a deterministic rollup of
@@ -406,6 +425,64 @@ def extract_core_task_text(text: str) -> str:
     return text
 
 
+def radogast_timeout() -> int:
+    """Seconds a `radogast target derive --embed` may take. It was 60: on this
+    machine one call took 62.8 s, nearly all of it importing torch /
+    sentence-transformers and loading bge-small (the derive itself is < 1 s), so
+    every Derive / Analyze click died at the 60th second -- the timeout uncaught,
+    an HTTP 500, no task.yaml saved, so each Analyze derived again and died again.
+    ALKONOST_RADOGAST_TIMEOUT overrides."""
+    try:
+        return max(10, int(os.environ.get("ALKONOST_RADOGAST_TIMEOUT", "300")))
+    except ValueError:
+        return 300
+
+
+class NeedAuth(Exception):
+    """A launch refused: alkonost is visible on a network not marked private and has no password."""
+
+
+# Set by flask_api.create_app: True while a launch must be refused (netguard's own "warn" — reachable
+# at an address the person has not marked private, and no password). vyrii's rule for its Scheduler
+# (it runs any command), here for every launch: whatever alkonost starts (1bcoder, radogast) can
+# hold a machine for hours and run any command (--test-cmd, Keep's Start). Without a password only
+# where nobody else reaches alkonost — this machine alone (127.0.0.1), no network at all, or the
+# addresses marked private. Stopping a launch is never refused.
+GATE = None
+
+
+def _check_gate():
+    if GATE is not None and GATE():
+        raise NeedAuth("alkonost is visible on a network not marked private - a launch (1bcoder, "
+                       "radogast) needs a password there, or mark the network as private "
+                       "(the lock button, bottom right).")
+
+
+def _run_radogast_derive(cmd: list, task_text: str):
+    """subprocess.run for `radogast target derive`, every failure a LaunchError
+    (the routes turn it into a JSON error the page shows, never a traceback)."""
+    _check_gate()
+    timeout = radogast_timeout()
+    try:
+        result = subprocess.run(
+            cmd, input=task_text, capture_output=True, text=True, timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as e:
+        raise LaunchError(
+            f"radogast target derive took longer than {timeout} s -- its first run "
+            f"loads the embedding model (torch + bge-small). Try again, or set "
+            f"ALKONOST_RADOGAST_TIMEOUT to more seconds before starting alkonost."
+        ) from e
+    except OSError as e:
+        raise LaunchError(
+            f"could not start 'radogast' ({e}) — is it installed and on PATH "
+            f"in the environment running Alkonost?"
+        ) from e
+    if result.returncode != 0:
+        raise LaunchError(f"radogast target derive failed: {(result.stderr or result.stdout).strip()[:300]}")
+    return result
+
+
 def derive_radogast_target(task_text: str, reference_text: str = None) -> dict:
     """Runs `radogast target derive --embed [--reference ...]` with no
     --output, so it prints the YAML to stdout instead of writing a file,
@@ -432,17 +509,7 @@ def derive_radogast_target(task_text: str, reference_text: str = None) -> dict:
     cmd = ["radogast", "target", "derive", "--embed"]
     if reference_text:
         cmd += ["--reference", reference_text]
-    try:
-        result = subprocess.run(
-            cmd, input=task_text, capture_output=True, text=True, timeout=60,
-        )
-    except OSError as e:
-        raise LaunchError(
-            f"could not start 'radogast' ({e}) — is it installed and on PATH "
-            f"in the environment running Alkonost?"
-        ) from e
-    if result.returncode != 0:
-        raise LaunchError(f"radogast target derive failed: {(result.stderr or result.stdout).strip()[:300]}")
+    result = _run_radogast_derive(cmd, task_text)
     try:
         data = yaml.safe_load(result.stdout) or {}
     except yaml.YAMLError as e:
@@ -496,17 +563,7 @@ def launch_radogast_plan_analysis(plan_dir: str, threshold: float = 0.85, show_a
         cmd = ["radogast", "target", "derive", "--embed", "--output", target_path]
         if reference_text:
             cmd += ["--reference", reference_text]
-        try:
-            result = subprocess.run(
-                cmd, input=task_text, capture_output=True, text=True, timeout=60,
-            )
-        except OSError as e:
-            raise LaunchError(
-                f"could not start 'radogast' ({e}) — is it installed and on PATH "
-                f"in the environment running Alkonost?"
-            ) from e
-        if result.returncode != 0:
-            raise LaunchError(f"radogast target derive failed: {(result.stderr or result.stdout).strip()[:300]}")
+        _run_radogast_derive(cmd, task_text)
     cmd = ["radogast", "plan", "analyze", plan_dir, "--threshold", str(threshold)]
     if show_all:
         cmd.append("--all")
@@ -646,6 +703,7 @@ def _launch_cmd(project_root: str, cmd: list, launch_id: str = None) -> str:
     load-bearing), Popen with stdout/stderr redirected to that file. Used
     by both launch() (--scriptapply) and launch_pipe() (-p) — they only
     differ in how `cmd` itself is built."""
+    _check_gate()
     launch_id = launch_id or new_launch_id()
     log_file = log_path(launch_id)
 
@@ -697,6 +755,7 @@ def launch(project_root: str, action: str, params: dict) -> str:
     default (which model to run is exactly the thing that must not be
     left arbitrary), so an unconfigured model raises LaunchError instead
     of silently launching."""
+    _check_gate()                       # before the model check: a refused launch says why first
     runtime = settings_mod.resolve_runtime(project_root)
     if not runtime["model"]:
         raise LaunchError(

@@ -88,12 +88,50 @@ Common launch options:
 ```bash
 alkonost -p 8090             # custom port (default: 8090)
 alkonost --root D:\Work      # folder to look in (default: current folder)
-alkonost --bind 127.0.0.1    # this computer only (default: reachable on your network)
+alkonost --bind 0.0.0.0      # open to your network (default 127.0.0.1: this computer only)
 ```
+
+Opening it to the network: set a password first — the lock button in the bottom-right corner of the
+page (HTTP Basic auth; kept as plain text in `~/.alkonost/config.json`: `auth`, `auth_user`,
+`auth_pass`). Reachable at an address with no password, every page warns ("visible on the network at
+…"), until a password is set or the address is marked as a private network (`trusted_ips`); a new
+address warns again. Before 2026-11-03 alkonost listened on `0.0.0.0` by default.
 
 Prefer the terminal? Every button here is a thin `.1bcoder/scripts/alkonost_*.txt` wrapper around a single `/flow ...` line — nothing generation-related is reimplemented, so the same pipeline is fully scriptable directly through 1bcoder if you'd rather not use the UI at all.
 
 ---
+
+## Open it to the network
+
+By default `alkonost` listens on `127.0.0.1`: only this computer can open http://127.0.0.1:8090/.
+To let other devices open it (a phone, a teammate's laptop):
+
+```bash
+alkonost --bind 0.0.0.0
+```
+
+or once for every start, by hand in `~/.alkonost/config.json`:
+
+```json
+{"bind": "0.0.0.0"}
+```
+
+`--bind` wins over the file. No page can write `bind` — only a person editing the file. Then open
+`http://<this machine's IP>:8090/` on the other device. With no password every page warns where
+it is visible: set one with the lock button in the corner (HTTP Basic auth, kept in the same file
+as `auth_user` / `auth_pass`), or mark the network as private there.
+
+Whatever the address, requests are checked:
+
+- a `Host` that is not this machine gets 421 (the guard against DNS rebinding). An IP, `localhost`,
+  a name without a dot (`minipc`), `.local` / `.lan` and this computer's own name pass; a name of
+  yours with dots (a domain behind a proxy) goes into `"allowed_hosts": ["tools.example.org"]` in
+  the same file;
+- a browser request from another site gets 403; curl and the other tools pass.
+
+Launches (1bcoder runs) are refused while alkonost is visible at an address not marked private with no password.
+
+`--host` is never where a pantheon tool listens: where a tool has `--host`, it is the Ollama address.
 
 ## Requirements
 
@@ -160,7 +198,7 @@ node --test tests/js/*.test.js
 
 ## Part of the SIMARGL toolkit
 
-alkonost is one of ten tools that together form an **intellectual development support system**:
+alkonost is one of thirteen tools that together form an **intellectual development support system**:
 
 | Tool | Role |
 |---|---|
@@ -169,11 +207,14 @@ alkonost is one of ten tools that together form an **intellectual development su
 | **[1bcoder](https://github.com/szholobetsky/1bcoder)** | AI coding assistant for small local models — surgical context management, agents, parallel inference, proc scripts, the `deepagent_*` flows this cockpit drives |
 | **[yasna](https://github.com/szholobetsky/yasna)** | Session memory — indexes conversations from all AI agents so you can find what was discussed, when, and where |
 | **[radogast](https://github.com/szholobetsky/radogast)** | Context drift monitor — measures how far an AI agent's conversation has drifted from the original task; powers Alkonost's Radogast tab |
-| **[vyrii](https://github.com/szholobetsky/vyrii)** | Local AI web UI — chat, translate, web research, RAG and file management in the browser (Flask; Gradio optional); powered by Ollama or any OpenAI-compatible backend |
+| **[vyrii](https://github.com/szholobetsky/vyrii)** | Local AI web UI — chat, translate, web research, RAG and file management in the browser (Flask); powered by Ollama or any OpenAI-compatible backend |
 | **[syryn](https://github.com/szholobetsky/syryn)** | Bluetooth identity beacon for headless devices — the device's IP is its Bluetooth name; hostname, mDNS and network interfaces on request |
 | **[alkonost](https://github.com/szholobetsky/alkonost)** | Browser cockpit for 1bcoder's flows — the `deepagent_*` spec pipeline (plan tree → specs → task board) and the glossary (build, browse, search), tuned for small local models |
 | **[gamayun](https://github.com/szholobetsky/gamayun)** | Statistical ontology without an LLM — builds triples of terms, identifiers, files and modules from task history or a folder of documents and code; every triple carries its significance test |
 | **[mokosh](https://github.com/szholobetsky/mokosh)** | Dataset gathering — commits of a git repository and the tasks of its tracker (Jira, GitHub, GitLab, YouTrack) in one SQLite database that the other tools read |
+| **[magura](https://github.com/szholobetsky/magura)** | The image of a term across the code, without a build — glossary term → code names → files; triangulation of simargl, gamayun, svitovyd, the glossary and boyan with each source's singles; a field traced through the layers |
+| **[boyan](https://github.com/szholobetsky/boyan)** | The project's own vocabulary — the names a project uses for its parts, learned from its files and task history without an LLM, and a translator (word2vec on the project) from anyone's words to those names and their files; magura's fifth, independent source |
+| **[khors](https://github.com/szholobetsky/khors)** | Markdown document editor inside vyrii and alkonost — write beside the chat, a small local model rewrites the selection or writes at the cursor (shown as a diff to accept), Save as md / ODT / ODP in a theme with formulas and diagrams as LibreOffice objects |
 
 - **simargl** finds the code related to a task by vector search over the task history (embeddings).
 - **svitovyd** answers: *how is the code structured and what depends on what?*
@@ -185,6 +226,9 @@ alkonost is one of ten tools that together form an **intellectual development su
 - **alkonost** answers: *how do I turn one task description into a reviewed, working plan — and see the project's glossary — without a big model or a big context window?*
 - **gamayun** finds the code related to a task through an ontology of significant links between words, files and modules (no LLM).
 - **mokosh** prepares the initial dataset from version control and the issue tracker.
+- **magura** answers: *where does this business term live in the code, and which files do all the tools point to?*
+- **boyan** answers: *what does this project call the thing I am describing, and where does it live?*
+- **khors** answers: *how do I turn a chat, a plan or my notes into a document I can hand over — a text or slides — with a small model's help?*
 
 Together they cover the full development loop: understand the codebase, find relevant history, work with AI locally, access everything through a web UI, remember what was decided, verify the context stays on target, locate a headless device, and drive the whole plan-to-task pipeline from one cockpit.
 

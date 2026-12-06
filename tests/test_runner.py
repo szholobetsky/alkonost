@@ -267,6 +267,29 @@ def test_launch_radogast_plan_analysis_raises_when_radogast_not_found(tmp_path, 
         runner.launch_radogast_plan_analysis(plan_dir)
 
 
+def test_a_slow_radogast_is_a_launch_error_not_a_500(tmp_path, monkeypatch):
+    # 62.8 s on the author's machine (torch + bge-small load) against a 60 s
+    # timeout: TimeoutExpired was not caught, every Derive / Analyze was an HTTP 500
+    monkeypatch.setattr(runner, "_LOG_DIR", str(tmp_path / "logs"))
+    plan_dir = str(tmp_path / "plan1")
+    os.makedirs(plan_dir)
+    seen = {}
+
+    def slow_run(cmd, **k):
+        seen["timeout"] = k["timeout"]
+        raise runner.subprocess.TimeoutExpired(cmd, k["timeout"])
+
+    monkeypatch.setattr(runner.subprocess, "run", slow_run)
+    monkeypatch.delenv("ALKONOST_RADOGAST_TIMEOUT", raising=False)
+    with pytest.raises(runner.LaunchError, match="longer than 300 s"):
+        runner.launch_radogast_plan_analysis(plan_dir)
+    assert seen["timeout"] == 300
+    monkeypatch.setenv("ALKONOST_RADOGAST_TIMEOUT", "900")
+    with pytest.raises(runner.LaunchError, match="ALKONOST_RADOGAST_TIMEOUT"):
+        runner.derive_radogast_target("a task")
+    assert seen["timeout"] == 900
+
+
 def test_read_radogast_target_defaults_when_missing(tmp_path):
     plan_dir = str(tmp_path / "plan1")
     os.makedirs(plan_dir)

@@ -19,16 +19,21 @@ import time
 
 from flask import Flask, jsonify, request, redirect, send_from_directory, Response
 
+from . import build as build_mod
+from . import clarify as clarify_mod
 from . import colors as colors_mod
 from . import config as config_mod
 from . import dashboard as dashboard_mod
 from . import discovery
 from . import glossary as glossary_mod
+from . import keep as keep_mod
 from . import planmd
 from . import runner as runner_mod
 from . import settings as settings_mod
 from . import spec as spec_mod
 from . import tasks as tasks_mod
+from . import transfer
+from .netguard import Guard, PRIVATE_KEYS
 
 _DOT1BCODER = ".1bcoder"
 
@@ -60,6 +65,39 @@ def _dashboard_flow_path(root: str) -> str:
 def create_app(root: str, max_depth: int = 6) -> Flask:
     app = Flask(__name__, static_folder=None)
     root = os.path.abspath(root)
+    # password + network warning; its keys live in ~/.alkonost/config.json beside the UI's own
+    guard = Guard("alkonost", lambda: config_mod._config_dir())
+    guard.install(app)
+    # vyrii's Scheduler rule, for every launch (runner.GATE): no password + visible on a network not
+    # marked private → nothing is started, 403 need_auth; looking at plans, tasks, files stays open
+    runner_mod.GATE = lambda: guard.state(app.config.get("NETGUARD_BIND", "127.0.0.1"))["warn"]
+
+    @app.errorhandler(runner_mod.NeedAuth)
+    def _need_auth(e):
+        return jsonify({"error": str(e), "need_auth": True}), 403
+
+    # khors — the md editor drawer (the pencil of the side panel). The plan items and specs are saved by
+    # alkonost's own routes (the drawer's `save` handler), so khors writes nothing itself here; its model
+    # calls go to the Ollama host of Settings (global config.yml), else khors's own default
+    try:
+        from khors.web import blueprint as _khors_blueprint
+        from khors import assist as _khors_assist
+
+        def _khors_host():
+            return (settings_mod.read_config(settings_mod.global_config_path()).get("host") or "").strip() or None
+
+        def _khors_default():
+            return settings_mod.read_config(settings_mod.global_config_path()).get("model") or ""
+
+        app.register_blueprint(_khors_blueprint(
+            root, writable=lambda p: False,
+            chat=lambda messages, model, think=False, num_ctx=4096, num_predict=None: _khors_assist.ollama_chat(
+                messages, model, host=_khors_host(), think=think, num_ctx=num_ctx, num_predict=num_predict),
+            models=lambda: _khors_assist.ollama_models(_khors_host()),
+            default_model=_khors_default,
+            default_host=lambda: _khors_host() or _khors_assist.ollama_host()))
+    except ImportError as e:
+        print(f"[alkonost] khors not installed — the side panel keeps its plain editor ({e})")
 
     def _resolve_project(project_id: str):
         projects = discovery.discover_projects(root, max_depth)
@@ -73,13 +111,15 @@ def create_app(root: str, max_depth: int = 6) -> Flask:
 
     @app.route("/api/config", methods=["GET"])
     def api_config_get():
-        return jsonify(config_mod.read_config())
+        cfg = config_mod.read_config()
+        return jsonify({k: v for k, v in cfg.items() if k not in PRIVATE_KEYS})
 
     @app.route("/api/config", methods=["POST"])
     def api_config_post():
         body = request.get_json(force=True, silent=True) or {}
         cfg = config_mod.read_config()
-        cfg.update(body)
+        # the password and the private networks change only through /api/netguard/*
+        cfg.update({k: v for k, v in body.items() if k not in PRIVATE_KEYS})
         config_mod.write_config(cfg)
         return jsonify({"ok": True})
 
@@ -96,9 +136,12 @@ def create_app(root: str, max_depth: int = 6) -> Flask:
     @app.route("/api/projects")
     def api_projects():
         projects = discovery.discover_projects(root, max_depth)
+        # the scan root's own project first, the rest by their path from it (names repeat)
         return jsonify([
-            {"id": pid, "root": info["root"], "name": info["name"], "plan_count": info["plan_count"]}
-            for pid, info in sorted(projects.items(), key=lambda kv: kv[1]["name"])
+            {"id": pid, "root": info["root"], "name": info["name"], "rel": info["rel"],
+             "plan_count": info["plan_count"]}
+            for pid, info in sorted(projects.items(),
+                                    key=lambda kv: (kv[1]["rel"] != ".", kv[1]["rel"].lower()))
         ])
 
     @app.route("/api/projects/folders")
@@ -145,7 +188,10 @@ def create_app(root: str, max_depth: int = 6) -> Flask:
         item_id = request.args.get("item_id", "")
         plan_dir = _plan_dir(project_root, plan)
         all_ids = planmd.collect_node_ids(plan_dir)
-        if item_id not in all_ids:
+        # index.md, the root: edited like any node -- its "## N." sections are what the next layer
+        # grows from (deepagent_* `continue` / `resume` read it from disk)
+        is_index = item_id == planmd.INDEX and planmd.has_index(plan_dir)
+        if item_id not in all_ids and not is_index:
             return jsonify({"error": "item not found"}), 404
 
         if request.method == "POST":
@@ -157,8 +203,9 @@ def create_app(root: str, max_depth: int = 6) -> Flask:
             "id": item_id,
             "title": planmd.read_title(plan_dir, item_id),
             "raw": planmd.read_item(plan_dir, item_id),
-            "children": planmd.child_ids(item_id, all_ids),
-            "is_leaf": planmd.is_leaf(item_id, all_ids),
+            "children": sorted(i for i in all_ids if "." not in i) if is_index
+            else planmd.child_ids(item_id, all_ids),
+            "is_leaf": False if is_index else planmd.is_leaf(item_id, all_ids),
         })
 
     @app.route("/api/spec", methods=["GET", "POST"])
@@ -710,12 +757,149 @@ def create_app(root: str, max_depth: int = 6) -> Flask:
             extra_parts.append(f"--profile {profile}")
         if predictable:
             extra_parts.append("--predictable")
+        # the instruction / project folder of the specs' contract (written first when missing)
+        adir = clarify_mod.agreement_dir(project_root, plan)
+        if "instruction" in body or "project_dir" in body:
+            clarify_mod.save_spec_inputs(adir, body.get("instruction"), body.get("project_dir"))
+        extra_parts.append(clarify_mod.spec_flags(adir))
         extra_parts.append((body.get("extra") or "").strip())
         extra = " ".join(p for p in extra_parts if p)
         try:
             launch_id = runner_mod.launch(project_root, "spec_generate", {
                 "plan": plan, "extra": extra,
             })
+        except runner_mod.LaunchError as e:
+            return jsonify({"error": str(e)}), 500
+        return jsonify({"launch_id": launch_id})
+
+    # ── QUESTIONS of the plan (--question) and the specs' contract ──────────
+
+    @app.route("/api/plan/questions")
+    def api_plan_questions():
+        project_root = _resolve_project(request.args.get("project", ""))
+        if project_root is None:
+            return _unknown_project()
+        plan = request.args.get("plan", "")
+        if not plan:
+            return jsonify({"error": "plan is required"}), 400
+        return jsonify({"questions": clarify_mod.list_questions(
+            _plan_dir(project_root, plan), clarify_mod.agreement_dir(project_root, plan))})
+
+    @app.route("/api/plan/answer", methods=["POST"])
+    def api_plan_answer():
+        project_root = _resolve_project(request.args.get("project", ""))
+        if project_root is None:
+            return _unknown_project()
+        plan = request.args.get("plan", "")
+        body = request.get_json(force=True, silent=True) or {}
+        try:
+            clarify_mod.set_answer(_plan_dir(project_root, plan), str(body.get("node", "")),
+                                   int(body.get("n", -1)), str(body.get("answer") or ""))
+        except (ValueError, OSError) as e:
+            return jsonify({"error": str(e)}), 400
+        return jsonify({"ok": True})
+
+    @app.route("/api/plan/propose", methods=["POST"])
+    def api_plan_propose():
+        project_root = _resolve_project(request.args.get("project", ""))
+        if project_root is None:
+            return _unknown_project()
+        plan = request.args.get("plan", "")
+        if not plan:
+            return jsonify({"error": "plan is required"}), 400
+        try:
+            launch_id = runner_mod.launch(project_root, "plan_clarify_propose", {"plan": plan})
+        except runner_mod.LaunchError as e:
+            return jsonify({"error": str(e)}), 500
+        return jsonify({"launch_id": launch_id})
+
+    @app.route("/api/spec/contract", methods=["GET", "POST"])
+    def api_spec_contract():
+        project_root = _resolve_project(request.args.get("project", ""))
+        if project_root is None:
+            return _unknown_project()
+        plan = request.args.get("plan", "")
+        if not plan:
+            return jsonify({"error": "plan is required"}), 400
+        adir = clarify_mod.agreement_dir(project_root, plan)
+        if request.method == "POST":
+            body = request.get_json(force=True, silent=True) or {}
+            clarify_mod.save_spec_inputs(adir, body.get("instruction"), body.get("project_dir"),
+                                         body.get("contract"))
+            return jsonify({"ok": True})
+        return jsonify(clarify_mod.read_spec_inputs(adir))
+
+    @app.route("/api/spec/contract/generate", methods=["POST"])
+    def api_spec_contract_generate():
+        project_root = _resolve_project(request.args.get("project", ""))
+        if project_root is None:
+            return _unknown_project()
+        plan = request.args.get("plan", "")
+        if not plan:
+            return jsonify({"error": "plan is required"}), 400
+        body = request.get_json(force=True, silent=True) or {}
+        adir = clarify_mod.agreement_dir(project_root, plan)
+        clarify_mod.save_spec_inputs(adir, body.get("instruction"), body.get("project_dir"))
+        try:
+            launch_id = runner_mod.launch(project_root, "spec_contract", {
+                "plan": plan, "extra": clarify_mod.spec_flags(adir)})
+        except runner_mod.LaunchError as e:
+            return jsonify({"error": str(e)}), 500
+        return jsonify({"launch_id": launch_id})
+
+    # ── BUILD: the idea cards (deepagent_pseudo) and the code + tests (deepagent_build) ──
+
+    @app.route("/api/build/status")
+    def api_build_status():
+        project_root = _resolve_project(request.args.get("project", ""))
+        if project_root is None:
+            return _unknown_project()
+        try:
+            return jsonify(build_mod.status(project_root, request.args.get("plan", "")))
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+
+    @app.route("/api/build/file")
+    def api_build_file():
+        project_root = _resolve_project(request.args.get("project", ""))
+        if project_root is None:
+            return _unknown_project()
+        try:
+            folder = build_mod.kind_dir(project_root, request.args.get("plan", ""), request.args.get("kind", ""))
+            return jsonify(build_mod.read_file(folder, request.args.get("path", "")))
+        except (ValueError, OSError) as e:
+            return jsonify({"error": str(e)}), 400
+
+    @app.route("/api/build/run", methods=["POST"])
+    def api_build_run():
+        """{"step": "pseudo" | "code", "test_cmd", "fix", "extra"} -> a launch."""
+        project_root = _resolve_project(request.args.get("project", ""))
+        if project_root is None:
+            return _unknown_project()
+        plan = request.args.get("plan", "")
+        if not plan:
+            return jsonify({"error": "plan is required"}), 400
+        body = request.get_json(force=True, silent=True) or {}
+        step = body.get("step")
+        if step not in ("pseudo", "code"):
+            return jsonify({"error": "step must be pseudo or code"}), 400
+        parts = []
+        if step == "code":
+            cmd = " ".join(str(body.get("test_cmd") or "").replace('"', "").split())
+            if cmd:
+                parts.append(f'--test-cmd "{cmd}"')
+            try:
+                fix = max(0, min(5, int(body.get("fix") or 0)))
+            except (TypeError, ValueError):
+                fix = 0
+            if fix:
+                parts.append(f"--fix {fix}")
+        if body.get("paranoid"):
+            parts.append("--paranoid")
+        parts.append(" ".join(str(body.get("extra") or "").split()))
+        try:
+            launch_id = runner_mod.launch(project_root, "build_" + step,
+                                          {"plan": plan, "extra": " ".join(p for p in parts if p)})
         except runner_mod.LaunchError as e:
             return jsonify({"error": str(e)}), 500
         return jsonify({"launch_id": launch_id})
@@ -770,6 +954,30 @@ def create_app(root: str, max_depth: int = 6) -> Flask:
         if not os.path.isfile(os.path.join(gdir, "glossary.md")):
             return None, (jsonify({"error": f"no glossary '{name}' in this project"}), 404)
         return gdir, None
+
+    # ── Keep view (keep.py): 1bcoder's /flow keep behind buttons; nothing runs by itself ──
+
+    @app.route("/api/keep/jobs")
+    def api_keep_jobs():
+        project_root = _resolve_project(request.args.get("project", ""))
+        if project_root is None:
+            return _unknown_project()
+        return jsonify({"jobs": keep_mod.jobs(project_root)})
+
+    @app.route("/api/keep/run", methods=["POST"])
+    def api_keep_run():
+        project_root = _resolve_project(request.args.get("project", ""))
+        if project_root is None:
+            return _unknown_project()
+        try:
+            line = keep_mod.command(request.get_json(force=True, silent=True) or {}, project_root)
+        except keep_mod.KeepError as e:
+            return jsonify({"error": str(e)}), 400
+        try:
+            launch_id = runner_mod.launch(project_root, "keep_cmd", {"line": line})
+        except runner_mod.LaunchError as e:
+            return jsonify({"error": str(e)}), 500
+        return jsonify({"launch_id": launch_id, "line": line})
 
     @app.route("/api/glossary/list")
     def api_glossary_list():
@@ -888,6 +1096,46 @@ def create_app(root: str, max_depth: int = 6) -> Flask:
         except glossary_mod.GlossaryError as e:
             return jsonify({"error": str(e)}), 409
         return jsonify({"results": hits})
+
+    # ── Export view (transfer.py): a glossary as a zip, a zip back into a project ──
+
+    @app.route("/api/glossary/download")
+    def api_glossary_download():
+        from flask import send_file
+        project_root = _resolve_project(request.args.get("project", ""))
+        if project_root is None:
+            return _unknown_project()
+        name = request.args.get("name", "")
+        gdir, err = _glossary_dir_or_error(project_root, name)
+        if err:
+            return err
+        buf = transfer.zip_folder(gdir, name)
+        return send_file(buf, as_attachment=True, download_name=f"{name}.glossary.zip", mimetype="application/zip")
+
+    def _transfer_list():
+        projects = sorted(discovery.discover_projects(root, max_depth).items(), key=lambda kv: kv[1]["name"])
+        items = []
+        for pid, info in projects:
+            for g in glossary_mod.list_glossaries(info["root"]):
+                items.append({"label": f"{info['name']} / {g['name']}",
+                              "detail": f"{g['terms']} terms · {glossary_mod.glossary_dir(info['root'], g['name'])}",
+                              "url": f"/api/glossary/download?project={pid}&name={g['name']}"})
+        return {"items": items,
+                "targets": [{"value": pid, "label": f"{info['name']} — {info['root']}"} for pid, info in projects]}
+
+    def _transfer_import(data, filename, target, name):
+        project_root = _resolve_project(target)
+        if project_root is None:
+            raise ValueError("choose a project to import the glossary into")
+        top = transfer.top_folder(data)
+        if not top:
+            raise ValueError("the zip should hold one glossary folder (as Export makes it)")
+        name = transfer.safe_name(name or top, "glossary name")
+        dest = glossary_mod.glossary_dir(project_root, name)
+        transfer.unpack(data, dest, strip_top=top, require=("glossary.md",))
+        return {"path": dest}
+
+    transfer.install(app, "alkonost", _transfer_list, _transfer_import)
 
     # ── SETTINGS (concepts/ALKONOST_ADVANCE.md §3.1 — two separate stores) ─
 
