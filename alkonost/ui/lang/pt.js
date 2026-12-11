@@ -231,7 +231,7 @@ ALK_LANGS.pt = {
   gl_relink_btn: "🔗 Religar",
   gl_relink_title: "/flow glossary relink: reordenar glossary.md e recalcular cada LINK: (sem LLM)",
   gl_synonyms: "com sinônimos",
-  gl_synonyms_title: "--synonyms: procurar também pares SYNONYM: por embeddings (requer radogast[embed]; confirmação no log)",
+  gl_synonyms_title: "--synonyms: procurar também pares SYNONYM: por embeddings (requer radogast[embed] ou um modelo de embeddings do Ollama; confirmação no log)",
   gl_html_btn: "🌐 Exportar HTML",
   gl_html_title: "/flow glossary html: glossary.html + uma página por termo, para um navegador sem alkonost",
   gl_contents_btn: "📑 Exportar sumário (.md)",

@@ -2958,7 +2958,7 @@ const I18N = {
     gl_tools_t: "1bcoder commands",
     gl_tools_hint: "Run on the glossary chosen above; the output goes to the log. <b>HTML</b> and <b>Contents</b> are exports for reading the glossary without alkonost or for committing it to git: <code>glossary.html</code> + one page per term, and <code>_contents.md</code> with every term as a link for a markdown viewer.",
     gl_relink_btn: "🔗 Relink", gl_relink_title: "/flow glossary relink: re-sort glossary.md and recompute every LINK: (no LLM)",
-    gl_synonyms: "with synonyms", gl_synonyms_title: "--synonyms: also look for SYNONYM: pairs by embeddings (needs radogast[embed]; asks to confirm in the log)",
+    gl_synonyms: "with synonyms", gl_synonyms_title: "--synonyms: also look for SYNONYM: pairs by embeddings (needs radogast[embed] or an Ollama embedding model; asks to confirm in the log)",
     gl_html_btn: "🌐 Export HTML", gl_html_title: "/flow glossary html: glossary.html + one page per term, for a browser without alkonost",
     gl_contents_btn: "📑 Export contents (.md)", gl_contents_title: "/flow glossary contents: _contents.md — every term as a link, for a markdown viewer or git",
     gl_cmd_find: "find — text in definitions and facts", gl_cmd_extract: "extract — terms in a free text",

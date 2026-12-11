@@ -275,7 +275,7 @@ ALK_LANGS.uk = {
   gl_relink_btn: "🔗 Перелінкувати",
   gl_relink_title: "/flow glossary relink: пересортувати glossary.md і перерахувати всі LINK: (без LLM)",
   gl_synonyms: "із синонімами",
-  gl_synonyms_title: "--synonyms: ще й шукати пари SYNONYM: ембедінгами (потрібен radogast[embed]; підтвердження в лозі)",
+  gl_synonyms_title: "--synonyms: ще й шукати пари SYNONYM: ембедінгами (потрібен radogast[embed] або embedding-модель Ollama; підтвердження в лозі)",
   gl_html_btn: "🌐 Експорт HTML",
   gl_html_title: "/flow glossary html: glossary.html + сторінка на кожен термін, для браузера без alkonost",
   gl_contents_btn: "📑 Експорт змісту (.md)",

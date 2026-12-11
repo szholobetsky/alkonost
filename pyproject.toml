@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "alkonost"
-version = "0.1.3"
+version = "0.1.4"
 description = "Browser cockpit for 1bcoder's flows: the deepagent_* pipeline (plan tree, specs, task board, build), the glossary, long runs (keep) and documents (khors). Launches 1bcoder; makes no LLM call of its own."
 requires-python = ">=3.10"
 license = "MIT"
